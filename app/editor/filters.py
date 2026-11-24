@@ -10,6 +10,8 @@ from lex.models import PartOfSpeech, Sense, Synset, Wordnet
 from .models import Assignment
 
 MIN_DEFINITION_SEARCH_LENGTH = 4
+# Shorter search terms only match whole words
+MIN_CONTAINS_SEARCH_LENGTH = 3
 
 
 def make_search_qs(queryset, search, short_whole_words=False, language_id=None):
@@ -91,7 +93,7 @@ class SynsetFilter(django_filters.FilterSet):
         search = self.form.cleaned_data.get("search", "").strip()
 
         if search:
-            return make_search_qs(queryset, search)
+            return make_search_qs(queryset, search, short_whole_words=True)
         return queryset
 
     def ignore(self, queryset, name, value):

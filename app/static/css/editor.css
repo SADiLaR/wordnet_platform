@@ -203,6 +203,12 @@ code {
   font-family: var(--bs-body-font-family);
 }
 
+/* ── Synset search results dropdown ── */
+.search-results {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
 /* ── Inline editable forms ── */
 .inline-actions {
   display: none;

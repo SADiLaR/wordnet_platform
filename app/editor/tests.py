@@ -2845,32 +2845,66 @@ class AssignmentModelTest(TestCase):
             target_wordnet=self.wordnet,
         ).full_clean()  # Valid: doesn't raise.
 
-    def test_several_people_can_have_the_same_work(self):
-        # Only starting work locks a synset, so having it in a work list is no claim.
+    def test_one_open_assignment_per_goal(self):
         Assignment.objects.create(
             user=self.user,
-            assigner=self.user,
+            assigner=self.assigner,
             source_synset=self.synset_a,
             target_wordnet=self.wordnet_2,
         )
-        Assignment.objects.create(
+        to_complete = Assignment.objects.create(
             user=self.user,
-            assigner=self.user,
+            assigner=self.assigner,
             target_synset=self.synset_b,
             target_wordnet=self.wordnet,
         )
 
-        Assignment(
+        # Someone else, with the same goal
+        same_source = Assignment(
             user=self.other_user,
-            assigner=self.other_user,
+            assigner=self.assigner,
             source_synset=self.synset_a,
             target_wordnet=self.wordnet_2,
-        ).full_clean()  # Valid: doesn't raise.
-        Assignment(
+        )
+        with self.assertRaisesMessage(
+            ValidationError,
+            "There already is an open assignment with this goal to copy this "
+            "synset into this wordnet.",
+        ):
+            same_source.full_clean()
+        same_target = Assignment(
             user=self.other_user,
-            assigner=self.other_user,
+            assigner=self.assigner,
             target_synset=self.synset_b,
-        ).full_clean()  # Valid: doesn't raise.
+        )
+        with self.assertRaisesMessage(
+            ValidationError,
+            "This synset already has an open assignment with this goal.",
+        ):
+            same_target.full_clean()
+
+        # A review can be assigned up front, to someone else
+        for review in [
+            Assignment(
+                user=self.other_user,
+                assigner=self.assigner,
+                goal=Assignment.Goal.TO_REVIEW,
+                source_synset=self.synset_a,
+                target_wordnet=self.wordnet_2,
+            ),
+            Assignment(
+                user=self.other_user,
+                assigner=self.assigner,
+                goal=Assignment.Goal.TO_REVIEW,
+                target_synset=self.synset_b,
+            ),
+        ]:
+            review.full_clean()  # Valid: doesn't raise.
+
+        # Once the work is done, the same goal can be assigned again
+        to_complete.done_at = timezone.now()
+        to_complete.save()
+        same_target.full_clean()  # Valid: doesn't raise.
 
 
 class AssignmentAdminTest(TestCase):

@@ -1,6 +1,7 @@
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from simple_history.models import HistoricalRecords
 
@@ -70,6 +71,26 @@ class Assignment(models.Model):
                 violation_error_message=_(
                     "This person already has an assignment to copy this synset "
                     "into this wordnet."
+                ),
+            ),
+            # At most one open assignment per goal per synset, so that
+            # it is always clear whose turn it is. A "to review" should wait for a
+            # "to complete" assignment to be done.
+            models.UniqueConstraint(
+                fields=["target_synset", "goal"],
+                condition=Q(done_at__isnull=True),
+                name="assignment_one_open_per_goal_target",
+                violation_error_message=_(
+                    "This synset already has an open assignment with this goal."
+                ),
+            ),
+            models.UniqueConstraint(
+                fields=["source_synset", "target_wordnet", "goal"],
+                condition=Q(done_at__isnull=True),
+                name="assignment_one_open_per_goal_source",
+                violation_error_message=_(
+                    "There already is an open assignment with this goal to copy "
+                    "this synset into this wordnet."
                 ),
             ),
         ]

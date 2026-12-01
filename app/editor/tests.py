@@ -16,6 +16,7 @@ from django.utils.html import escape
 
 from editor.filters import SynsetFilter
 from editor.models import Assignment
+from editor.templatetags.editor import highlight
 from editor.views import (
     _copied_synsets,
     _guess_source_synset,
@@ -78,6 +79,54 @@ class NormaliseWordTextTest(SimpleTestCase):
     def test_composes_characters(self):
         # "e" + combining acute accent (NFD) becomes one "é" (NFC)
         self.assertEqual(_normalise_word_text("cafe\u0301"), "caf\u00e9")
+
+
+class HighlightTextTest(SimpleTestCase):
+    def test_re_escaping(self):
+        self.assertEqual(
+            highlight("text with accidental regex .*", ".*"),
+            "text with accidental regex <strong>.*</strong>",
+        )
+        self.assertEqual(
+            highlight("abr", "."),
+            "abr",
+        )
+
+    def test_html_escaping(self):
+        self.assertEqual(
+            highlight("text with <script>XSS</script>", "with"),
+            "text <strong>with</strong> &lt;script&gt;XSS&lt;/script&gt;",
+        )
+        self.assertEqual(
+            highlight("text with <script>", "<script>"),
+            "text with <strong>&lt;script&gt;</strong>",
+        )
+        self.assertEqual(
+            highlight("text with <script>", "scr"),
+            "text with &lt;<strong>scr</strong>ipt&gt;",
+        )
+        self.assertEqual(
+            highlight("xin'wana", "xin'w"),
+            "<strong>xin&#x27;w</strong>ana",
+        )
+        self.assertEqual(
+            highlight("ku endla ximbhovana eka xin'wana", "x"),
+            "ku endla <strong>x</strong>imbhovana eka <strong>x</strong>in&#x27;wana",
+        )
+
+    def test_case_issues(self):
+        self.assertEqual(
+            highlight("haystack with needle", "needle"),
+            "haystack with <strong>needle</strong>",
+        )
+        self.assertEqual(
+            highlight("haystack with NEEDLE", "needle"),
+            "haystack with <strong>NEEDLE</strong>",
+        )
+        self.assertEqual(
+            highlight("haystack with needle", "NEEDLE"),
+            "haystack with <strong>needle</strong>",
+        )
 
 
 class AboutPageTest(SimpleTestCase):

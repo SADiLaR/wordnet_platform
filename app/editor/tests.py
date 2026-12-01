@@ -82,6 +82,38 @@ class NormaliseWordTextTest(SimpleTestCase):
 
 
 class HighlightTextTest(SimpleTestCase):
+    def test_re_escaping(self):
+        self.assertEqual(
+            highlight("text with accidental regex .*", ".*"),
+            "text with accidental regex <strong>.*</strong>",
+        )
+        self.assertEqual(
+            highlight("abr", "."),
+            "abr",
+        )
+
+    def test_html_escaping(self):
+        self.assertEqual(
+            highlight("text with <script>XSS</script>", "with"),
+            "text <strong>with</strong> &lt;script&gt;XSS&lt;/script&gt;",
+        )
+        self.assertEqual(
+            highlight("text with <script>", "<script>"),
+            "text with <strong>&lt;script&gt;</strong>",
+        )
+        self.assertEqual(
+            highlight("text with <script>", "scr"),
+            "text with &lt;<strong>scr</strong>ipt&gt;",
+        )
+        self.assertEqual(
+            highlight("xin'wana", "xin'w"),
+            "<strong>xin&#x27;w</strong>ana",
+        )
+        self.assertEqual(
+            highlight("ku endla ximbhovana eka xin'wana", "x"),
+            "ku endla <strong>x</strong>imbhovana eka <strong>x</strong>in&#x27;wana",
+        )
+
     def test_case_issues(self):
         self.assertEqual(
             highlight("haystack with needle", "needle"),

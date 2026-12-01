@@ -1,5 +1,6 @@
 import html
 import re
+from itertools import batched
 
 from django import template
 from django.utils.safestring import mark_safe
@@ -19,10 +20,21 @@ def highlight(text, q):
     if not text or not q:
         return text
     text = str(text or "")
-    q = html_escape(q)
+
     q_re = re.compile(f"({re.escape(q)})", re.IGNORECASE)
-    text = html_escape(text)
-    return mark_safe(q_re.sub(r"<strong>\1</strong>", text))
+    parts = []
+    for pair in batched(q_re.split(text), n=2):
+        # re.split() always return an odd number of matches. They are pairs of
+        # non-match, match, ending in the remaning non-matching part. A part
+        # can be empty, e.g. for a match at the start or end of the string.
+        if len(pair) == 2:
+            non_matching, matching = pair
+            parts.append(html_escape(non_matching))
+            parts.append(f"<strong>{html_escape(matching)}</strong>")
+        else:
+            # last one is always non-matching:
+            parts.append(html_escape(pair[0]))
+    return mark_safe("".join(parts))
 
 
 # The texts of the senses' words, e.g. for joining with the join filter. Templates

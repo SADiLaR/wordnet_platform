@@ -8,17 +8,34 @@ function restoreStatus(event) {
   });
 }
 
-function showRequestError(message) {
+let failedRequest = null;
+
+function showRequestError(event, message) {
+  failedRequest = event.detail.requestConfig;
   const error = document.getElementById('request-error');
-  if (message) error.textContent = message;
+  const wasHidden = error.hidden;
+  if (message && error.textContent !== message) error.textContent = message;
   error.hidden = false;
-  error.scrollIntoView({block: 'nearest'});
+  if (wasHidden) {
+    error.scrollIntoView({block: 'nearest'});
+  } else {
+    // Replay a gentle emphasis without hiding the alert or its contents.
+    error.classList.remove('request-error-repeat');
+    void error.offsetWidth;
+    error.classList.add('request-error-repeat');
+  }
 }
 
-document.addEventListener('htmx:beforeRequest', function() {
+document.addEventListener('htmx:afterRequest', function(event) {
+  // Clear feedback on success for the same method and path, including 204s.
+  const request = event.detail.requestConfig;
+  if (!event.detail.successful || request.verb !== failedRequest?.verb ||
+      request.path !== failedRequest?.path) return;
+  failedRequest = null;
   const error = document.getElementById('request-error');
   error.hidden = true;
   error.replaceChildren();
+  error.classList.remove('request-error-repeat');
 });
 
 document.addEventListener('htmx:beforeSwap', function(event) {
@@ -29,15 +46,15 @@ document.addEventListener('htmx:beforeSwap', function(event) {
   if (!response.querySelector('#request-error-content')) {
     // Bare responses and proxy/debug pages must never replace editor content.
     detail.shouldSwap = false;
-    showRequestError(document.getElementById('request-error').dataset.errorMessage);
+    showRequestError(event, document.getElementById('request-error').dataset.errorMessage);
   }
 });
 
 document.addEventListener('htmx:afterSwap', function(event) {
-  if (event.detail.target.id === 'request-error') showRequestError();
+  if (event.detail.target.id === 'request-error') showRequestError(event);
 });
 
 document.addEventListener('htmx:sendError', function(event) {
   restoreStatus(event);
-  showRequestError(document.getElementById('request-error').dataset.networkMessage);
+  showRequestError(event, document.getElementById('request-error').dataset.networkMessage);
 });

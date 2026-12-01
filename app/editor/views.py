@@ -499,6 +499,9 @@ def synset_definition(request, pk):
     # An invalid form re-renders the whole detail page
     synset = get_object_or_404(_synsets_for_detail_page(), pk=pk)
 
+    if request.method == "GET":
+        return redirect("editor:synset_detail", pk=pk)
+
     if request.method == "POST":
         form = DefinitionForm(request.POST)
         if form.is_valid():
@@ -513,7 +516,7 @@ def synset_definition(request, pk):
             context["definition_form"] = form
             return render(request, "editor/synset_detail.html", context)
 
-    return HttpResponseNotAllowed(["POST"])
+    return HttpResponseNotAllowed(["GET", "POST"])
 
 
 @require_GET

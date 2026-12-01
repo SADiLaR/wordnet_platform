@@ -106,8 +106,39 @@ def test_status_request_failure(page: Page, status_request, failure):
     expect(page).to_have_title(title)
 
 
-@pytest.mark.parametrize("success_status", [200, 204])
-def test_request_error_transitions(page: Page, status_request, success_status):
+@pytest.mark.parametrize("failure", ["network", "500"])
+def test_unrelated_request_does_not_clear_error(page: Page, status_request, failure):
+    control, url = status_request
+    error = page.locator("#request-error")
+
+    def fail_request(route):
+        if failure == "network":
+            route.abort("failed")
+        else:
+            route.fulfill(
+                status=500,
+                content_type="text/html",
+                body=render_to_string("500.html"),
+            )
+
+    page.route(f"**{url}", fail_request, times=1)
+    control.get_by_text("Complete", exact=True).click()
+    expect(error).to_contain_text("Network error" if failure == "network" else "(500)")
+
+    page.get_by_role("button", name="Add relation", exact=True).click()
+    expect(page.get_by_placeholder("Search synsets…")).to_be_visible()
+    expect(error).to_be_visible()
+    expect(control.get_by_role("radio", name="Draft", exact=True)).to_be_checked()
+
+    control.get_by_text("Stub", exact=True).click()
+    expect(control.get_by_role("radio", name="Stub", exact=True)).to_have_js_property(
+        "defaultChecked", True
+    )
+    expect(error).to_be_hidden()
+    expect(error).to_be_empty()
+
+
+def test_request_error_transitions(page: Page, status_request):
     control, url = status_request
     error = page.get_by_role("alert")
     page.route(f"**{url}", lambda route: route.abort("failed"), times=1)
@@ -132,19 +163,92 @@ def test_request_error_transitions(page: Page, status_request, success_status):
     expect(error).to_have_count(1)
     expect(control.get_by_role("radio", name="Draft", exact=True)).to_be_checked()
 
-    if success_status == 204:
-        # No swap: clearing the error must not depend on replacing the control.
-        page.route(f"**{url}", lambda route: route.fulfill(status=204), times=1)
     control.get_by_text("Complete", exact=True).click()
     expect(error).to_be_hidden()
-    if success_status == 200:
-        # Real success retains the status warning and force-save behaviour.
-        expect(page.get_by_text("This synset may not be complete:")).to_be_visible()
-        control.get_by_role("button", name="Set to Complete anyway").click()
-        expect(
-            control.get_by_role("radio", name="Complete", exact=True)
-        ).to_be_checked()
-        expect(page.get_by_text("This synset may not be complete:")).to_have_count(0)
+    # Real success retains the status warning and force-save behaviour.
+    expect(page.get_by_text("This synset may not be complete:")).to_be_visible()
+    control.get_by_role("button", name="Set to Complete anyway").click()
+    expect(control.get_by_role("radio", name="Complete", exact=True)).to_be_checked()
+    expect(page.get_by_text("This synset may not be complete:")).to_have_count(0)
+
+
+@pytest.mark.parametrize(
+    "motion, success_status", [("reduce", 204), ("no-preference", 200)]
+)
+def test_repeated_network_failure_and_pending_retry(
+    page: Page, status_request, motion, success_status
+):
+    control, url = status_request
+    page.emulate_media(reduced_motion=motion)
+    error = page.locator("#request-error")
+    error.evaluate("""error => {
+        window.errorScrolls = 0;
+        error.scrollIntoView = () => window.errorScrolls++;
+    }""")
+    page.route(f"**{url}", lambda route: route.abort("failed"), times=1)
+    control.get_by_text("Complete", exact=True).click()
+    expect(error).to_contain_text("Network error")
+    error.evaluate("error => window.originalMessage = error.firstChild")
+
+    # Check feedback while each intercepted retry is still pending.
+    def fail_retry(route):
+        expect(error).to_be_visible()
+        route.abort("failed")
+
+    page.route(f"**{url}", fail_retry, times=1)
+    with page.expect_event("requestfailed", predicate=lambda r: r.url.endswith(url)):
+        control.get_by_text("Complete", exact=True).click()
+    expect(control.get_by_role("radio", name="Draft", exact=True)).to_be_checked()
+    expect(error).to_have_class("alert alert-danger request-error-repeat")
+    assert error.evaluate("error => error.firstChild === window.originalMessage")
+    assert page.evaluate("window.errorScrolls") == 1
+    expect(error).to_have_css(
+        "animation-name", "none" if motion == "reduce" else "request-error-repeat"
+    )
+
+    def succeed_retry(route):
+        expect(error).to_be_visible()
+        route.fulfill(status=success_status)
+
+    page.route(f"**{url}", succeed_retry, times=1)
+    with page.expect_response(lambda response: response.url.endswith(url)):
+        control.get_by_text("Complete", exact=True).click()
+    expect(error).to_be_hidden()
+    expect(error).to_be_empty()
+    assert page.evaluate("window.errorScrolls") == 1
+
+
+@pytest.mark.parametrize("invalid_first", [False, True])
+def test_definition_submission_after_logout_in_another_tab(
+    page: Page, status_request, logged_in, base_url, invalid_first
+):
+    # status_request has opened the synset with the fixture's authenticated session.
+    detail_url = page.url.removeprefix(base_url)
+    return_url = detail_url
+    if invalid_first:
+        page.locator('[name="definition"]').fill("")
+        page.get_by_role("button", name="Save", exact=True).click()
+        expect(page.locator('[name="definition"]')).to_have_class(
+            "form-control is-invalid"
+        )
+        return_url = detail_url + "definition/"
+        expect(page).to_have_url(f"{base_url}{return_url}")
+    page.locator('[name="definition"]').fill("An unsaved definition")
+
+    other_tab = page.context.new_page()
+    other_tab.goto(detail_url)
+    other_tab.get_by_role("button", name="Logout", exact=True).click()
+    other_tab.close()
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.locator('[name="next"]')).to_have_value(return_url)
+    expect(page.get_by_role("alert")).to_contain_text("Your submission was not saved")
+    logged_in.set_password("test-password")
+    logged_in.save()
+    page.locator('[name="username"]').fill(logged_in.username)
+    page.locator('[name="password"]').fill("test-password")
+    page.get_by_role("button", name="Log in", exact=True).click()
+    expect(page).to_have_url(f"{base_url}{detail_url}")
+    expect(page.locator('[name="definition"]')).to_have_value("")
 
 
 @pytest.mark.usefixtures("logged_in")

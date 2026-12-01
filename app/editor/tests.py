@@ -198,9 +198,129 @@ class LoginRequiredTest(TestCase):
         # Also fetches the login page, so it must be open
         self.assertRedirects(response, f"{reverse('login')}?next={self.detail_url}")
 
-    def test_htmx_redirects_anonymous_user_to_login_and_saves_nothing(self):
+    def test_normal_posts_return_to_referer_without_saving(self):
+        self.enterContext(self.settings(SOURCE_WORDNET_ID=self.synset.wordnet_id))
+        target_wordnet = Wordnet.objects.create(
+            name="Target Wordnet", language=self.synset.wordnet.language
+        )
+        for name in (
+            "synset_definition",
+            "delete_synset",
+            "create_stub",
+            "add_sense_htmx",
+        ):
+            with self.subTest(operation=name):
+                count = Synset.objects.count()
+                history_count = Synset.history.count()
+                response = self.client.post(
+                    reverse(f"editor:{name}", kwargs={"pk": self.synset.pk}),
+                    {
+                        "definition": "Should not be saved",
+                        "wordnet": target_wordnet.pk,
+                        "pos": self.synset.pos_id,
+                        "next": "//evil.example/",
+                    },
+                    headers={"Referer": f"http://testserver{self.detail_url}"},
+                )
+                login_url = f"{reverse('login')}?next={self.detail_url}"
+                self.assertRedirects(response, login_url, fetch_redirect_response=False)
+                # The warning is available on the login page, before another edit.
+                self.assertContains(
+                    self.client.get(login_url),
+                    "Your submission was not saved. Please log in and try again.",
+                )
+                self.synset.refresh_from_db()
+                self.assertEqual(self.synset.definition, "'n Toets synset")
+                self.assertEqual(Synset.objects.count(), count)
+                self.assertEqual(Synset.history.count(), history_count)
+
+    def test_invalid_definition_then_session_expiry_returns_to_detail_after_login(self):
+        self.enterContext(self.settings(SOURCE_WORDNET_ID=0))
+        user = User.objects.create_user(username="tester", password="test-password")
+        self.client.force_login(user)
+        history_count = self.synset.history.count()
+
+        response = self.client.post(self.definition_url, {"definition": ""})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["definition_form"].errors)
+
+        # Expire the stored session while leaving the browser's cookie in place.
+        self.client.session.flush()
+        response = self.client.post(
+            self.definition_url,
+            {"definition": "Should not be saved"},
+            headers={"Referer": f"http://testserver{self.definition_url}"},
+        )
+        login_url = f"{reverse('login')}?next={self.definition_url}"
+        self.assertRedirects(response, login_url, fetch_redirect_response=False)
+        self.assertContains(
+            self.client.get(login_url),
+            "Your submission was not saved. Please log in and try again.",
+        )
+
+        response = self.client.post(
+            login_url,
+            {
+                "username": user.username,
+                "password": "test-password",
+                "next": self.definition_url,
+            },
+            follow=True,
+        )
+        self.assertEqual(
+            response.redirect_chain,
+            [(self.definition_url, 302), (self.detail_url, 302)],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "editor/synset_detail.html")
+        self.assertEqual(
+            response.context["definition_form"]["definition"].value(), "'n Toets synset"
+        )
+        self.synset.refresh_from_db()
+        self.assertEqual(self.synset.definition, "'n Toets synset")
+        self.assertEqual(self.synset.history.count(), history_count)
+
+    def test_normal_post_falls_back_for_missing_or_unsafe_referer(self):
+        for referer in (
+            None,
+            "",
+            "https://evil.example/",
+            "//evil.example/",
+            "javascript:alert(1)",
+            "http://[invalid/",
+            "http:///missing-host/",
+            "http://testserver/",  # HTTPS requests must not return to HTTP.
+        ):
+            with self.subTest(referer=referer):
+                response = self.client.post(
+                    f"{self.definition_url}?next={self.detail_url}",
+                    {"definition": "Should not be saved", "next": self.detail_url},
+                    headers={"Referer": referer} if referer is not None else {},
+                    secure=True,
+                )
+                self.assertRedirects(
+                    response,
+                    f"{reverse('login')}?next={reverse('editor:front_page')}",
+                    fetch_redirect_response=False,
+                )
+        self.synset.refresh_from_db()
         self.assertEqual(self.synset.definition, "'n Toets synset")
 
+    def test_normal_post_new_synset_returns_to_local_referer(self):
+        destination = reverse("editor:new_synset") + "?wordnet=1"
+        response = self.client.post(
+            f"{reverse('editor:new_synset')}?next=//evil.example/",
+            {"next": "//evil.example/"},
+            headers={"Referer": f"https://testserver{destination}"},
+            secure=True,
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(urlsplit(response.url).path, reverse("login"))
+        self.assertEqual(
+            parse_qs(urlsplit(response.url).query), {"next": [destination]}
+        )
+
+    def test_htmx_redirects_anonymous_user_to_login_and_saves_nothing(self):
         with self.assertNumQueries(0):
             response = self.client.post(
                 self.definition_url,
@@ -211,7 +331,7 @@ class LoginRequiredTest(TestCase):
                 },
             )
 
-        # After login, back to the synset page, not to the POST-only definition view
+        # After login, return directly to the synset detail page.
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response["HX-Redirect"], f"{reverse('login')}?next={self.detail_url}"
@@ -230,6 +350,15 @@ class LoginRequiredTest(TestCase):
                 },
             )
 
+        self.assertEqual(response["HX-Redirect"], reverse("login"))
+
+    def test_htmx_login_redirect_without_current_url(self):
+        response = self.client.post(
+            self.definition_url,
+            {"definition": "Should not be saved"},
+            headers={"HX-Request": "true"},
+        )
+        self.assertEqual(response.status_code, 200)
         self.assertEqual(response["HX-Redirect"], reverse("login"))
 
     def test_health_is_open(self):
@@ -1520,12 +1649,12 @@ class EditorViewTest(TestCase):
             )
         self.assertEqual(response.status_code, 404)
 
-    def test_definition_get_not_allowed(self):
+    def test_definition_get_redirects_to_detail(self):
         with self.assertNumQueries(LOGIN_QUERIES + 1):
             response = self.client.get(
                 self._get_synset_definition_url(self.synset_a),
             )
-        self.assertEqual(response.status_code, 405)
+        self.assertRedirects(response, self._get_synset_detail_url(self.synset_a))
 
     def test_delete_synset_example_htmx(self):
         synset_example = SynsetExample.objects.create(

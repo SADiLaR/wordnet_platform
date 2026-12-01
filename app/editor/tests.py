@@ -16,6 +16,7 @@ from django.utils.html import escape
 
 from editor.filters import SynsetFilter
 from editor.models import Assignment
+from editor.templatetags.editor import highlight
 from editor.views import (
     _copied_synsets,
     _guess_source_synset,
@@ -78,6 +79,22 @@ class NormaliseWordTextTest(SimpleTestCase):
     def test_composes_characters(self):
         # "e" + combining acute accent (NFD) becomes one "é" (NFC)
         self.assertEqual(_normalise_word_text("cafe\u0301"), "caf\u00e9")
+
+
+class HighlightTextTest(SimpleTestCase):
+    def test_case_issues(self):
+        self.assertEqual(
+            highlight("haystack with needle", "needle"),
+            "haystack with <strong>needle</strong>",
+        )
+        self.assertEqual(
+            highlight("haystack with NEEDLE", "needle"),
+            "haystack with <strong>NEEDLE</strong>",
+        )
+        self.assertEqual(
+            highlight("haystack with needle", "NEEDLE"),
+            "haystack with <strong>needle</strong>",
+        )
 
 
 class AboutPageTest(SimpleTestCase):

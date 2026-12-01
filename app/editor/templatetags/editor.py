@@ -19,9 +19,10 @@ def highlight(text, q):
     if not text or not q:
         return text
     text = str(text or "")
-    q_re = re.compile(re.escape(q), re.IGNORECASE)
     q = html_escape(q)
-    return mark_safe(q_re.sub(f"<strong>{q}</strong>", text))
+    q_re = re.compile(f"({re.escape(q)})", re.IGNORECASE)
+    text = html_escape(text)
+    return mark_safe(q_re.sub(r"<strong>\1</strong>", text))
 
 
 # The texts of the senses' words, e.g. for joining with the join filter. Templates

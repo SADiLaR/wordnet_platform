@@ -7,6 +7,7 @@ from django.utils.translation import gettext_lazy as _
 from nested_admin import NestedModelAdmin, NestedStackedInline, NestedTabularInline
 from simple_history.admin import SimpleHistoryAdmin
 
+from lex.concerns import CONCERN_MODELS
 from lex.models import (
     Language,
     PartOfSpeech,
@@ -62,8 +63,33 @@ class PartOfSpeechAdmin(admin.ModelAdmin):
     ordering = ["name"]
 
 
+class ConcernFilter(admin.SimpleListFilter):
+    title = _("concern")
+    parameter_name = "concern"
+
+    def _concerns(self):
+        for model in CONCERN_MODELS.values():
+            for concern in model.objects.concerns():
+                yield model, concern
+
+    def lookups(self, request, model_admin):
+        return [
+            (
+                concern["key"],
+                f"{model._meta.verbose_name.capitalize()}: {concern['name']}",
+            )
+            for model, concern in self._concerns()
+        ]
+
+    def queryset(self, request, queryset):
+        for _model, concern in self._concerns():
+            if concern["key"] == self.value():
+                return queryset.filter(pk__in=concern["synsets"].values("pk"))
+        return queryset
+
+
 class SynsetAdmin(NestedModelAdmin, SimpleHistoryAdmin):
-    list_filter = ["wordnet", "status", "pos"]
+    list_filter = ["wordnet", "status", "pos", ConcernFilter]
     # Django goes wonky and joins with unnecessary tables without this:
     list_select_related = ["pos"]
     list_display = ["__str__", "pos"]

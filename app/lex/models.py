@@ -130,7 +130,7 @@ class Synset(models.Model):
         display_ellipsis = ", ..." if len(words) > MAX_WORDS else ""
         self.display_name = ", ".join(display_words) + display_ellipsis
         if save:
-            self.save_without_historical_record()
+            self.save_without_historical_record(update_fields=["display_name"])
 
     def short_display_name(self):
         return self.display_name or f"({self.pk})"

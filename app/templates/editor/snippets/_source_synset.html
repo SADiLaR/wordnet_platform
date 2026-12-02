@@ -8,6 +8,7 @@
   - linked: Change (search for another) and Unlink;
   - suggested: Link and Search other;
   - none: Search.
+  A read-only page (the synset is locked to someone else) has none of them.
   Link and Unlink post to the same view; an empty `target_pk` means unlink. The search
   buttons open the search form at the top of the card body.
 {% endcomment %}
@@ -45,6 +46,8 @@
         >{% trans "Suggested" %}</span>
       {% endif %}
     </h2>
+    {# `readonly` is the working synset's: locked to someone else #}
+    {% if not readonly %}
     <div class="d-flex flex-wrap align-items-center gap-2">
       {% if synset.copied_from %}
         <button
@@ -88,6 +91,7 @@
         >{% trans "Search" %}</button>
       {% endif %}
     </div>
+    {% endif %}
   </div>
   <div class="card-body">
     {# The search buttons in the header load the search form here #}

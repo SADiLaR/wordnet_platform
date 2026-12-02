@@ -42,16 +42,18 @@
     >
   {% endif %}
   {% if page_obj.paginator.count %}
-    <table class="table table-hover">
+    <table class="table table-hover align-middle">
       <thead>
         <tr>
           <th>{% trans "Synset" %}</th>
           <th>{% trans "Status" %}</th>
-          <th>{% trans "Goal" %}</th>
           {% if show_done %}
             <th>{% trans "Done" %}</th>
           {% else %}
             <th>{% trans "Assigned" %}</th>
+          {% endif %}
+          <th>{% trans "Goal" %}</th>
+          {% if not show_done %}
             <th>{% trans "Next step" %}</th>
           {% endif %}
         </tr>
@@ -72,6 +74,9 @@
                   {{ assignment.created_at|date }}
                 </time>
               </td>
+            {% endif %}
+            <td>{{ assignment.get_goal_display }}</td>
+            {% if not show_done %}
               <td>{% include "editor/snippets/_assignment_next_step.html" %}</td>
             {% endif %}
           </tr>

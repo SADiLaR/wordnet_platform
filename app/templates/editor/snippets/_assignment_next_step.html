@@ -1,15 +1,71 @@
 {% load i18n %}
-{# What an open assignment needs next, in words #}
-{% if not assignment.target_synset %}
-  {% trans "The copy hasn’t been created yet." %}
-{% elif assignment.goal_reached %}
-  {% if assignment.goal == assignment.Goal.TO_REVIEW %}
-    {% trans "The synset is reviewed." %}
+{% comment %}
+What an open assignment needs next: at most one button, only for something to do.
+- A copy not created yet: Create copy.
+- Until the goal is reached: Complete synset / Review synset, which opens the synset.
+- Once it is: Mark as done, which finishes the assignment. The other buttons mean "do
+  the work"; this one means "the work has been done", so it looks different (an
+  outline and a check mark).
+- A review assigned up front, while someone else is still completing the synset: who,
+  in words, with no button. `assignment.waiting_for` (that user) is set by the work
+  list's view. The review waits for them to mark their work done, whatever the
+  synset's status, so the text doesn't mention the status.
+To see the synset otherwise, the synset's name in the row is a link.
+The buttons share a minimum width (`next-step-action`), so the column reads as one
+stack. The aria-labels are the button's visible text, then a colon and the synset:
+a column of identical buttons means nothing out of context, and voice control users
+can say what they see.
+{% endcomment %}
+{% with synset=assignment.target_synset %}
+  {% if not synset %}
+    {% comment %}
+      Not wired up yet: it does nothing when clicked. It is to create the copy and
+      open it.
+    {% endcomment %}
+    {% with source=assignment.source_synset wordnet=assignment.target_wordnet %}
+      {% blocktrans asvar label trimmed %}
+        Create copy: {{ source }} in {{ wordnet }}
+      {% endblocktrans %}
+      <button
+          type="button"
+          class="btn btn-sm btn-primary next-step-action"
+          aria-label="{{ label }}"
+      >{% trans "Create copy" %}</button>
+    {% endwith %}
+  {% elif assignment.waiting_for %}
+    {% with user=assignment.waiting_for %}
+      {% blocktrans trimmed with name=user.get_full_name|default:user.username %}
+        {{ name }} is still working on it.
+      {% endblocktrans %}
+    {% endwith %}
+  {% elif assignment.goal_reached %}
+    {% comment %}
+      Not wired up yet: it does nothing when clicked. It is to become a form that
+      marks the assignment done.
+    {% endcomment %}
+    {% blocktrans asvar label trimmed %}Mark as done: {{ synset }}{% endblocktrans %}
+    {# "The work has been done", unlike the filled "do the work" buttons #}
+    <button
+        type="button"
+        class="btn btn-sm btn-outline-primary next-step-action"
+        aria-label="{{ label }}"
+    >✓ {% trans "Mark as done" %}</button>
   {% else %}
-    {% trans "The synset is complete." %}
+    {% if assignment.goal == assignment.Goal.TO_REVIEW %}
+      {# Translators: an imperative (review the synset)" #}
+      {% trans "Review synset" as text %}
+      {# Translators: an imperative (review the synset)" #}
+      {% blocktrans asvar label trimmed %}Review synset: {{ synset }}{% endblocktrans %}
+    {% else %}
+      {# Translators: an imperative (complete the synset), not "a complete synset" #}
+      {% trans "Complete synset" as text %}
+      {# Translators: an imperative (complete the synset), not "a complete synset" #}
+      {% blocktrans asvar label trimmed %}Complete synset: {{ synset }}{% endblocktrans %}
+    {% endif %}
+    <a
+        href="{{ synset.get_absolute_url }}"
+        class="btn btn-sm btn-primary next-step-action"
+        aria-label="{{ label }}"
+    >{{ text }}</a>
   {% endif %}
-{% elif assignment.goal == assignment.Goal.TO_REVIEW %}
-  {% trans "Set the synset to reviewed first." %}
-{% else %}
-  {% trans "Set the synset to complete first." %}
-{% endif %}
+{% endwith %}

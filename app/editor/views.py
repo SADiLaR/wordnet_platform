@@ -4,6 +4,7 @@ from collections import defaultdict
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Exists, OuterRef, Prefetch, Q, prefetch_related_objects
 from django.db.models.functions import Length
@@ -68,6 +69,55 @@ def _save_updated_synset(synset, updated_fields=None):
         synset.status = Synset.Status.DRAFT
         updated_fields.append("status")
     synset.save(update_fields=updated_fields)
+
+
+def _lock(synset):
+    """Look up the synset's lock: its current open assignment, or None.
+
+    An open assignment is the lock, which locks the synset to its user until they
+    mark it done. If the synset has both an open "complete" and an open "review"
+    assignment, the "complete" one is the lock: a review assigned up front waits
+    until the completing is done.
+    """
+    open_assignments = Assignment.objects.filter(
+        target_synset=synset, done_at__isnull=True
+    ).select_related("user")
+    return _lock_among(open_assignments)
+
+
+def _lock_among(open_assignments):
+    """Return which of a synset's open assignments is its lock, or None if none.
+
+    The rule for `_lock()`, for assignments already fetched, e.g. prefetched for a
+    whole page of synsets.
+    """
+    # The constraints allow at most one open assignment per goal
+    by_goal = {assignment.goal: assignment for assignment in open_assignments}
+    return by_goal.get(Assignment.Goal.TO_COMPLETE) or by_goal.get(
+        Assignment.Goal.TO_REVIEW
+    )
+
+
+def _can_edit(user, lock):
+    """Return whether the user may change a synset with this lock (from `_lock()`).
+
+    It takes the lock, not the synset, so that the synset page, which needs the lock
+    for its notice anyway, doesn't fetch it twice. Permissions that depend on the
+    synset (e.g. who may edit which wordnet) will require us to change this to
+    `_can_edit(user, synset, lock)`.
+    """
+    # Admin users can edit a locked synset, for exceptions
+    return lock is None or lock.user_id == user.pk or user.is_staff
+
+
+def _check_can_edit(user, synset):
+    """Raise PermissionDenied unless the user may change the synset.
+
+    The page hides the controls on a synset the user may not change, so this is the
+    backstop: a page left open while the synset was assigned, or a hand-made request.
+    """
+    if not _can_edit(user, _lock(synset)):
+        raise PermissionDenied
 
 
 def _render_with_summary(request, template, context, senses=None):
@@ -198,8 +248,59 @@ def work_list(request):
     else:
         # Oldest first: the work that has waited longest
         assignments = assignments.order_by("created_at", "pk")
+        # Each row's synset with its open assignments (and their users), to work out
+        # its lock below. One query for the whole page.
+        open_assignments = Assignment.objects.filter(
+            done_at__isnull=True
+        ).select_related("user")
+        assignments = assignments.prefetch_related(
+            Prefetch(
+                "target_synset__target_assignments",
+                queryset=open_assignments,
+                to_attr="open_assignments",
+            )
+        )
+        # For comparison, the same without the extra query: a correlated subquery,
+        # which the database runs for each row of the main query. It saves one query
+        # per page, but repeats in SQL the lock rule of `_lock()` (the "complete"
+        # assignment first) and the templates' display name rule
+        # (`get_full_name|default:username`), which could then drift apart.
+        # `waiting_for` would be the name, not the user.
+        #
+        #     completers = (
+        #         Assignment.objects.filter(
+        #             target_synset=OuterRef("target_synset"),
+        #             goal=Assignment.Goal.TO_COMPLETE,
+        #             done_at__isnull=True,
+        #         )
+        #         .exclude(pk=OuterRef("pk"))
+        #         .annotate(
+        #             name=Coalesce(
+        #                 NullIf(
+        #                     Trim(
+        #                         Concat(
+        #                             "user__first_name", Value(" "), "user__last_name"
+        #                         )
+        #                     ),
+        #                     Value(""),
+        #                 ),
+        #                 "user__username",
+        #             )
+        #         )
+        #     )
+        #     assignments = assignments.annotate(
+        #         waiting_for=Subquery(completers.values("name")[:1])
+        #     )
     f = AssignmentFilter(request.GET, queryset=assignments)
     page_obj = Paginator(f.qs, WORK_LIST_PAGE_SIZE).get_page(request.GET.get("page"))
+    if not show_done:
+        for assignment in page_obj:
+            synset = assignment.target_synset
+            lock = _lock_among(synset.open_assignments) if synset else None
+            # A review assigned up front waits while the synset is locked to
+            # someone else, who is still completing it: the row says who
+            waiting = lock is not None and lock != assignment
+            assignment.waiting_for = lock.user if waiting else None
 
     # For the pagination's links, which add the page number
     url_params = request.GET.copy()
@@ -420,9 +521,25 @@ def _source_synset_card_context(synset):
     }
 
 
+def _synset_page_context(request, **kwargs):
+    """Context for the whole synset page: the synset, its source card and its lock.
+
+    Takes the same arguments as `_synset_card_context()`. A synset locked to someone
+    else is shown read-only, with who has it.
+    """
+    context = _synset_card_context(**kwargs)
+    synset = context["synset"]
+    context.update(_source_synset_card_context(synset))
+    # A synset in the source wordnet is read-only anyway, so its lock doesn't matter
+    lock = None if context["readonly"] else _lock(synset)
+    context["lock"] = lock
+    if not _can_edit(request.user, lock):
+        context["readonly"] = True
+    return context
+
+
 def synset_detail(request, pk):
-    context = _synset_card_context(pk)
-    context.update(_source_synset_card_context(context["synset"]))
+    context = _synset_page_context(request, pk=pk)
     return render(
         request,
         "editor/synset_detail.html",
@@ -480,6 +597,7 @@ def create_stub(request, pk):
 @require_POST
 def delete_synset(request, pk):
     synset = get_object_or_404(Synset, pk=pk)
+    _check_can_edit(request.user, synset)
     synset.delete()
     url = f"{reverse('editor:browse_synsets')}?wordnet={synset.wordnet_id}"
     return redirect(url)
@@ -490,6 +608,7 @@ def synset_status_htmx(request, pk):
     context = {"synset": synset}
 
     if request.method == "POST":
+        _check_can_edit(request.user, synset)
         status = request.POST["new_status"]
         warnings = []
 
@@ -539,6 +658,7 @@ def synset_definition(request, pk):
     synset = get_object_or_404(_synsets_for_detail_page(), pk=pk)
 
     if request.method == "POST":
+        _check_can_edit(request.user, synset)
         form = DefinitionForm(request.POST)
         if form.is_valid():
             synset.definition = form.cleaned_data["definition"]
@@ -547,8 +667,7 @@ def synset_definition(request, pk):
 
             return redirect("editor:synset_detail", pk=pk)
         else:
-            context = _synset_card_context(synset=synset)
-            context.update(_source_synset_card_context(synset))
+            context = _synset_page_context(request, synset=synset)
             context["definition_form"] = form
             return render(request, "editor/synset_detail.html", context)
 
@@ -607,6 +726,7 @@ def search_words_htmx(request, pk):
 @require_POST
 def delete_synset_example_htmx(request, synset_pk, pk):
     synset = get_object_or_404(Synset, pk=synset_pk)
+    _check_can_edit(request.user, synset)
     context = {}
     try:
         synsetexample = SynsetExample.objects.get(pk=pk)
@@ -633,6 +753,7 @@ def delete_synset_example_htmx(request, synset_pk, pk):
 def add_sense_htmx(request, pk):
     """Link a word to the synset: an existing one, or a new one created from its text."""
     synset = get_object_or_404(Synset.objects.select_related("wordnet", "pos"), pk=pk)
+    _check_can_edit(request.user, synset)
 
     if "word_text" in request.POST:
         word, error = _find_or_create_word(request.POST["word_text"], synset)
@@ -670,6 +791,7 @@ def add_sense_htmx(request, pk):
 def delete_sense_htmx(request, synset_pk, sense_pk):
     # The word list checks the POS, to offer adding words
     synset = get_object_or_404(Synset.objects.select_related("pos"), pk=synset_pk)
+    _check_can_edit(request.user, synset)
     sense = get_object_or_404(Sense.objects.select_related("synset"), pk=sense_pk)
 
     context = {
@@ -729,6 +851,7 @@ def save_sense_example_htmx(request, synset_pk, example_pk=None):
         )
         sense = example.sense
     synset = sense.synset
+    _check_can_edit(request.user, synset)
     form = SenseExampleForm(request.POST, instance=example)
     if not form.is_valid():
         return _render_sense_item(request, synset, sense, failed_form=form)
@@ -750,6 +873,7 @@ def delete_sense_example_htmx(request, synset_pk, example_pk):
     )
     sense = example.sense
     synset = sense.synset
+    _check_can_edit(request.user, synset)
     example.delete()
     _save_updated_synset(synset)
     return _render_sense_item(request, synset, sense)
@@ -801,6 +925,10 @@ def search_synsets_htmx(request, pk):
 @require_POST
 def add_relation_htmx(request, pk):
     synset = get_object_or_404(Synset, pk=pk)
+    # Checks this synset's lock only, not the other synset's. The relation shows on
+    # both synsets' pages, but the edit is made here, and only this synset is set to
+    # draft.
+    _check_can_edit(request.user, synset)
 
     type_id = request.POST.get("type")
     direction = request.POST.get("direction")
@@ -856,6 +984,8 @@ def add_relation_htmx(request, pk):
 @require_POST
 def delete_relation_htmx(request, synset_pk, rel_pk):
     synset = get_object_or_404(Synset, pk=synset_pk)
+    # Checks this synset's lock only, as when adding a relation
+    _check_can_edit(request.user, synset)
     context = {}
     try:
         relation = Relation.objects.get(pk=rel_pk)
@@ -893,6 +1023,7 @@ def link_synset_htmx(request, pk):
     synset = get_object_or_404(
         Synset.objects.select_related("pos", "wordnet__language"), pk=pk
     )
+    _check_can_edit(request.user, synset)
     target_synset = None
     if target_pk := request.POST.get("target_pk"):
         # Only a synset in the source wordnet can be linked, and never the synset

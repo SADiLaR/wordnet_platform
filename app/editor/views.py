@@ -320,7 +320,7 @@ def _synsets_for_detail_page():
     )
 
 
-def _synset_context(pk=None, synset=None, **kwargs):
+def _synset_card_context(pk=None, synset=None, **kwargs):
     if synset is None and pk is None:
         raise ValueError("Either pk or synset must be provided")
     if synset is None:
@@ -370,7 +370,7 @@ def _copied_synsets(source_synset):
     )
 
 
-def _source_synset_context(synset):
+def _source_synset_card_context(synset):
     """Context for the source synset card: the linked source, or else a guess."""
     # Synsets in the source wordnet have no source, so the page shows their copies
     # instead of the source card
@@ -421,8 +421,8 @@ def _source_synset_context(synset):
 
 
 def synset_detail(request, pk):
-    context = _synset_context(pk)
-    context.update(_source_synset_context(context["synset"]))
+    context = _synset_card_context(pk)
+    context.update(_source_synset_card_context(context["synset"]))
     return render(
         request,
         "editor/synset_detail.html",
@@ -547,8 +547,8 @@ def synset_definition(request, pk):
 
             return redirect("editor:synset_detail", pk=pk)
         else:
-            context = _synset_context(synset=synset)
-            context.update(_source_synset_context(synset))
+            context = _synset_card_context(synset=synset)
+            context.update(_source_synset_card_context(synset))
             context["definition_form"] = form
             return render(request, "editor/synset_detail.html", context)
 
@@ -814,16 +814,16 @@ def add_relation_htmx(request, pk):
         synset_from = target_synset
         synset_to = synset
     else:
-        context = _synset_context(synset=synset)
+        context = _synset_card_context(synset=synset)
         context["error"] = _("Invalid relation direction")
         return _render_with_summary(request, "editor/snippets/_relations.html", context)
 
     if target_synset.wordnet_id != synset.wordnet_id:
-        context = _synset_context(synset=synset)
+        context = _synset_card_context(synset=synset)
         context["error"] = _("Synsets belong to different wordnets")
         return _render_with_summary(request, "editor/snippets/_relations.html", context)
     if target_synset.pk == synset.pk:
-        context = _synset_context(synset=synset)
+        context = _synset_card_context(synset=synset)
         context["error"] = _("A synset cannot be related to itself")
         return _render_with_summary(request, "editor/snippets/_relations.html", context)
 
@@ -831,13 +831,13 @@ def add_relation_htmx(request, pk):
     if Relation.objects.filter(
         synset_from=synset_to, synset_to=synset_from, type=rel_type
     ).exists():
-        context = _synset_context(synset=synset)
+        context = _synset_card_context(synset=synset)
         context["error"] = _("This relation already exists in the opposite direction")
         return _render_with_summary(request, "editor/snippets/_relations.html", context)
     elif Relation.objects.filter(
         synset_from=synset_from, synset_to=synset_to, type=rel_type
     ).exists():
-        context = _synset_context(synset=synset)
+        context = _synset_card_context(synset=synset)
         context["error"] = _("This relation already exists")
         return _render_with_summary(request, "editor/snippets/_relations.html", context)
     rel = Relation.objects.create(
@@ -849,7 +849,7 @@ def add_relation_htmx(request, pk):
     return _render_with_summary(
         request,
         "editor/snippets/_relations.html",
-        context=_synset_context(synset=synset, saved_pk=rel.pk),
+        context=_synset_card_context(synset=synset, saved_pk=rel.pk),
     )
 
 
@@ -870,7 +870,7 @@ def delete_relation_htmx(request, synset_pk, rel_pk):
         # We wanted it gone, so let's not complain. Could be a race condition between
         # different users/windows, or a retry due to an unreceived response.
         pass
-    context.update(_synset_context(synset=synset))
+    context.update(_synset_card_context(synset=synset))
     return _render_with_summary(
         request,
         "editor/snippets/_relations.html",
@@ -910,7 +910,7 @@ def link_synset_htmx(request, pk):
     synset.copied_from = target_synset
     if changed:
         synset.save(update_fields=["copied_from"])
-    context = _source_synset_context(synset)
+    context = _source_synset_card_context(synset)
     # Briefly highlights the card, so the user sees the result of their click
     context["just_saved"] = True
     return render(request, "editor/snippets/_source_synset.html", context)

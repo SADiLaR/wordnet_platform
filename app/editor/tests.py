@@ -739,7 +739,7 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # SYNSET_DETAIL_QUERIES
-        # relations of synset_d (_source_synset_context)
+        # relations of synset_d (_source_synset_card_context)
         # senses of synset_d (none, so no example prefetch)
         # synset examples of synset_d
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 3):
@@ -820,7 +820,7 @@ class EditorViewTest(TestCase):
         # fetch synset_d (target, with pos, wordnet__language)
         # update synset_a
         # insert history record
-        # relations of synset_d (_source_synset_context)
+        # relations of synset_d (_source_synset_card_context)
         # senses of synset_d (none, so no example prefetch)
         with self.assertNumQueries(LOGIN_QUERIES + 7):
             response = self._post_link_synset(self.synset_a, self.synset_d.pk)
@@ -854,7 +854,7 @@ class EditorViewTest(TestCase):
         # fetch noun_source (target, with pos, wordnet__language)
         # update synset_a
         # insert history record
-        # relations of noun_source (_source_synset_context)
+        # relations of noun_source (_source_synset_card_context)
         # senses of noun_source (none, so no example prefetch)
         with self.assertNumQueries(LOGIN_QUERIES + 7):
             response = self._post_link_synset(self.synset_a, noun_source.pk)
@@ -897,7 +897,7 @@ class EditorViewTest(TestCase):
         # fetch synset_e (with pos, wordnet__language)
         # fetch synset_d (target, with pos, wordnet__language)
         # (no update or history record: nothing changed)
-        # relations of synset_d (_source_synset_context)
+        # relations of synset_d (_source_synset_card_context)
         # senses of synset_d (none, so no example prefetch)
         # Only this count checks that the card reuses the fetched target, rather than
         # loading synset_e's source, its wordnet, language and POS again
@@ -955,7 +955,7 @@ class EditorViewTest(TestCase):
         # update synset_f
         # insert history record
         # guess the source synset (finds synset_d, with pos, wordnet__language)
-        # relations of synset_d (_source_synset_context)
+        # relations of synset_d (_source_synset_card_context)
         # synset examples of synset_d (_synset_card_body.html)
         # senses of synset_d (none, so no example prefetch)
         with self.assertNumQueries(LOGIN_QUERIES + 7):
@@ -1002,9 +1002,9 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_d (with pos, wordnet, language, and the same for copied_from)
-        # relations of synset_d (_synset_context)
+        # relations of synset_d (_synset_card_context)
         # copies of synset_d, with their wordnets (_copied_synsets)
-        # wordnets for the stub dropdown (_source_synset_context)
+        # wordnets for the stub dropdown (_source_synset_card_context)
         # synset examples of synset_d (template)
         # senses of synset_d (none, so no example prefetch)
         # (no concern checks: a source synset gets no QA warnings)
@@ -1109,7 +1109,7 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset (with pos, wordnet, language, and the same for copied_from)
-        # relations of synset (_synset_context)
+        # relations of synset (_synset_card_context)
         # copies of synset (_copied_synsets)
         # wordnets without a copy, to decide whether to show the form
         # synset examples of synset (template)
@@ -1481,7 +1481,7 @@ class EditorViewTest(TestCase):
         # Queries (the same as loading the page):
         # LOGIN_QUERIES
         # SYNSET_DETAIL_QUERIES
-        # relations of synset_d (_source_synset_context)
+        # relations of synset_d (_source_synset_card_context)
         # senses of synset_d (none, so no example prefetch)
         # synset examples of synset_d
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 3):

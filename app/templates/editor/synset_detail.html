@@ -56,6 +56,18 @@
 <div class="mt-3">
     <details class="border border-danger p-3">
         <summary>{% trans "Danger zone" %}</summary>
+        {% if change_pos_form %}
+            <section class="my-3">
+                <h2 class="h6">{% trans "Change part of speech" %}</h2>
+                <p>{% trans "This changes the synset’s part of speech and resets its status to Draft. Linked words keep their existing parts of speech." %}</p>
+                <form action="{% url 'editor:change_synset_pos' pk=synset.pk %}" method="post">
+                    {% csrf_token %}
+                    <label for="{{ change_pos_form.pos.id_for_label }}">{{ change_pos_form.pos.label }}</label>
+                    {{ change_pos_form.pos }}
+                    <button type="submit" class="btn btn-danger mt-2">{% trans "Change part of speech" %}</button>
+                </form>
+            </section>
+        {% endif %}
         <p>
             {% if senses %}
                 {% blocktrans trimmed %}

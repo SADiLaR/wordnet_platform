@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
 from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth.models import User
@@ -6,9 +8,10 @@ from django.contrib.messages import constants as message_constants
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.base import Message
 from django.core.exceptions import ValidationError
+from django.db import connection, transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
-from django.test import SimpleTestCase, TestCase
+from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase
 from django.test.html import parse_html
 from django.urls import reverse
 from django.utils import timezone
@@ -675,7 +678,8 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # SYNSET_DETAIL_QUERIES
-        with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES):
+        # allowed POS choices for the correction form
+        with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 1):
             response = self.client.get(self._get_synset_detail_url(synset))
         # No word search, but the reason. The same text as the views' error.
         self.assertNotContains(response, self._get_search_words_url(synset))
@@ -1500,6 +1504,84 @@ class EditorViewTest(TestCase):
         self.assertFalse(response.context.get("warnings"))
         self.synset_b.refresh_from_db()
         self.assertEqual(self.synset_b.status, Synset.Status.COMPLETE)
+
+    def _change_pos_url(self, synset):
+        return reverse("editor:change_synset_pos", kwargs={"pk": synset.pk})
+
+    def test_change_pos_eligibility(self):
+        # Eligibility depends on the POS name and source, not just allowed=False.
+        cases = [
+            ("unknown", False, False, True),
+            ("multiple", False, False, True),
+            ("UNKNOWN", False, False, True),
+            ("noun", True, False, False),
+            ("legacy", False, False, False),
+            ("unknown", False, True, False),
+        ]
+        for name, allowed, source, eligible in cases:
+            with self.subTest(pos=name, source=source):
+                pos, _ = PartOfSpeech.objects.get_or_create(
+                    name=name, defaults={"allowed": allowed}
+                )
+                synset = Synset.objects.create(wordnet=self.wordnet, pos=pos)
+                url = self._change_pos_url(synset)
+                with self.settings(SOURCE_WORDNET_ID=self.wordnet.pk if source else 0):
+                    page = self.client.get(synset.get_absolute_url())
+                    self.assertContains(page, f'action="{url}"', count=int(eligible))
+                    if eligible:
+                        self.assertQuerySetEqual(
+                            page.context["change_pos_form"].fields["pos"].queryset,
+                            [self.pos_noun, self.pos_verb],
+                        )
+                    response = self.client.post(url, {"pos": self.pos_verb.pk})
+                self.assertEqual(response.status_code, 302 if eligible else 404)
+                synset.refresh_from_db()
+                self.assertEqual(
+                    synset.pos_id, self.pos_verb.pk if eligible else pos.pk
+                )
+                self.assertEqual(synset.history.count(), 2 if eligible else 1)
+
+    def test_change_pos_preserves_data_and_cannot_be_repeated(self):
+        synset = self.synset_b  # Has a sense, a sense example and an incoming relation.
+        synset.pos = PartOfSpeech.objects.create(name="unknown", allowed=False)
+        synset.status = Synset.Status.REVIEWED
+        synset.copied_from = self.synset_d
+        synset.save()
+        SynsetExample.objects.create(synset=synset, text="Example")
+        before = Synset.objects.values().get(pk=synset.pk)
+        related_before = {
+            model: list(model.objects.order_by("pk").values())
+            for model in (Word, Sense, SenseExample, SynsetExample, Relation)
+        }
+        history_count = synset.history.count()
+        url = self._change_pos_url(synset)
+        response = self.client.post(url, {"pos": self.pos_noun.pk})
+        self.assertRedirects(response, synset.get_absolute_url())
+        # A stale form must not overwrite the correction or add history.
+        self.assertEqual(
+            self.client.post(url, {"pos": self.pos_verb.pk}).status_code, 404
+        )
+        before.update(pos_id=self.pos_noun.pk, status=Synset.Status.DRAFT)
+        self.assertEqual(Synset.objects.values().get(pk=synset.pk), before)
+        for model, rows in related_before.items():
+            self.assertEqual(list(model.objects.order_by("pk").values()), rows)
+        self.assertEqual(synset.history.count(), history_count + 1)
+        history = synset.history.latest()
+        self.assertEqual(history.history_user, self.user)
+        self.assertEqual(history.pos_id, self.pos_noun.pk)
+        self.assertEqual(history.status, Synset.Status.DRAFT)
+
+    def test_change_pos_rejects_invalid_targets(self):
+        synset = self._synset_with_pos_not_allowed()
+        url = self._change_pos_url(synset)
+        before = Synset.objects.values().get(pk=synset.pk)
+        history_count = synset.history.count()
+        for data in ({}, {"pos": "invalid"}, {"pos": 999999}, {"pos": synset.pos_id}):
+            with self.subTest(data=data):
+                self.assertEqual(self.client.post(url, data).status_code, 400)
+                self.assertEqual(Synset.objects.values().get(pk=synset.pk), before)
+                self.assertEqual(synset.history.count(), history_count)
+        self.assertEqual(self.client.get(url).status_code, 405)
 
     def test_definition_post(self):
         new_def = "a complete new definition"
@@ -3003,3 +3085,51 @@ class AssignmentAdminTest(TestCase):
             with self.subTest(done=value):
                 response = self.client.get(url, {"done": value})
                 self.assertQuerySetEqual(response.context["cl"].queryset, expected)
+
+
+class SynsetPosConcurrencyTest(TransactionTestCase):
+    def test_waiting_correction_rechecks_current_pos(self):
+        user = User.objects.create_user(username="pos-editor")
+        language = Language.objects.create(iso_code="afr", name="Afrikaans")
+        wordnet = Wordnet.objects.create(name="Working", language=language)
+        unknown = PartOfSpeech.objects.create(name="unknown", allowed=False)
+        noun = PartOfSpeech.objects.create(name="noun")
+        verb = PartOfSpeech.objects.create(name="verb")
+        synset = Synset.objects.create(wordnet=wordnet, pos=unknown)
+        url = reverse("editor:change_synset_pos", kwargs={"pk": synset.pk})
+        self.client.force_login(user)
+        waiting_client = Client()
+        waiting_client.force_login(user)
+        started = Event()
+
+        def signal_lock_query(execute, sql, params, many, context):
+            if "FOR UPDATE" in sql:
+                started.set()
+            return execute(sql, params, many, context)
+
+        def waiting_correction():
+            try:
+                with connection.execute_wrapper(signal_lock_query):
+                    return waiting_client.post(url, {"pos": verb.pk}).status_code
+            finally:
+                connection.close()
+
+        with (
+            self.settings(SOURCE_WORDNET_ID=0),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            with transaction.atomic():
+                Synset.objects.select_for_update().get(pk=synset.pk)
+                pending = pool.submit(waiting_correction)
+                self.assertTrue(started.wait(timeout=5))
+                # The second request reached its lock query but cannot finish
+                # while this transaction holds the synset row.
+                with self.assertRaises(TimeoutError):
+                    pending.result(timeout=0.1)
+                self.assertEqual(
+                    self.client.post(url, {"pos": noun.pk}).status_code, 302
+                )
+            self.assertEqual(pending.result(timeout=10), 404)
+        synset.refresh_from_db()
+        self.assertEqual(synset.pos_id, noun.pk)
+        self.assertEqual(synset.history.count(), 2)

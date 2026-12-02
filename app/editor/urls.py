@@ -25,6 +25,11 @@ urlpatterns = [
         name="create_stub",
     ),
     path(
+        "synsets/<int:pk>/pos/",
+        views.change_synset_pos,
+        name="change_synset_pos",
+    ),
+    path(
         "synsets/<int:pk>/delete/",
         views.delete_synset,
         name="delete_synset",

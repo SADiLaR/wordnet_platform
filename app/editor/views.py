@@ -5,9 +5,15 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Exists, OuterRef, Prefetch, Q, prefetch_related_objects
 from django.db.models.functions import Length
-from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseNotAllowed
+from django.http import (
+    Http404,
+    HttpResponse,
+    HttpResponseBadRequest,
+    HttpResponseNotAllowed,
+)
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -31,7 +37,7 @@ from lex.models import (
 )
 
 from .filters import AssignmentFilter, SynsetFilter, make_search_qs
-from .forms import DefinitionForm, NewSynsetForm, SenseExampleForm
+from .forms import ChangeSynsetPosForm, DefinitionForm, NewSynsetForm, SenseExampleForm
 from .models import Assignment
 
 
@@ -320,7 +326,14 @@ def _synsets_for_detail_page():
     )
 
 
-def _synset_context(pk=None, synset=None, **kwargs):
+def _can_change_synset_pos(synset):
+    return (
+        synset.wordnet_id != settings.SOURCE_WORDNET_ID
+        and synset.pos.name.casefold() in {"unknown", "multiple"}
+    )
+
+
+def _synset_context(pk=None, synset=None, full_page=False, **kwargs):
     if synset is None and pk is None:
         raise ValueError("Either pk or synset must be provided")
     if synset is None:
@@ -348,6 +361,9 @@ def _synset_context(pk=None, synset=None, **kwargs):
         "definition_form": DefinitionForm(initial={"definition": synset.definition}),
         "concerns": concerns,
         "readonly": readonly,
+        "change_pos_form": ChangeSynsetPosForm()
+        if full_page and _can_change_synset_pos(synset)
+        else None,
         **kwargs,
     }
     return context
@@ -421,7 +437,7 @@ def _source_synset_context(synset):
 
 
 def synset_detail(request, pk):
-    context = _synset_context(pk)
+    context = _synset_context(pk, full_page=True)
     context.update(_source_synset_context(context["synset"]))
     return render(
         request,
@@ -475,6 +491,24 @@ def create_stub(request, pk):
         status=Synset.Status.STUB,
     )
     return redirect(stub)
+
+
+@require_POST
+def change_synset_pos(request, pk):
+    with transaction.atomic():
+        # Check after locking so a waiting correction sees the first one's new POS.
+        synset = get_object_or_404(
+            Synset.objects.select_related("pos").select_for_update(of=("self",)),
+            pk=pk,
+        )
+        if not _can_change_synset_pos(synset):
+            raise Http404
+        form = ChangeSynsetPosForm(request.POST)
+        if not form.is_valid():
+            return HttpResponseBadRequest()
+        synset.pos = form.cleaned_data["pos"]
+        _save_updated_synset(synset, ["pos"])
+    return redirect(synset)
 
 
 @require_POST
@@ -547,7 +581,7 @@ def synset_definition(request, pk):
 
             return redirect("editor:synset_detail", pk=pk)
         else:
-            context = _synset_context(synset=synset)
+            context = _synset_context(synset=synset, full_page=True)
             context.update(_source_synset_context(synset))
             context["definition_form"] = form
             return render(request, "editor/synset_detail.html", context)

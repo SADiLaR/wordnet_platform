@@ -1,7 +1,7 @@
 {% load editor %}
 {% load i18n %}
 {% spaceless %}
-{% if synsets %}
+{% if synsets or whole_words_only %}
     <ul class="dropdown-menu search-results mw-100 p-0 shadow show">
         {% for s in synsets %}
         <li class="{% cycle 'bg-body-secondary' '' %}">
@@ -26,9 +26,25 @@
             </button>
         </li>
         {% endfor %}
-        {% if has_more %}
-        <li>
-            <span class="dropdown-item-text small text-secondary">
+        {% if whole_words_only %}
+        <li class="search-results-footer">
+            <span class="dropdown-item-text small">
+                {% if synsets %}
+                    {% blocktrans trimmed with word=q length=min_contains_length %}
+                        Showing exact word matches for “{{ word }}”. Enter at least {{ length }}
+                        characters to include partial matches.
+                    {% endblocktrans %}
+                {% else %}
+                    {% blocktrans trimmed with word=q length=min_contains_length %}
+                        No exact word matches for “{{ word }}”. Enter at least {{ length }}
+                        characters to include partial matches.
+                    {% endblocktrans %}
+                {% endif %}
+            </span>
+        </li>
+        {% elif has_more %}
+        <li class="search-results-footer">
+            <span class="dropdown-item-text small">
                 {% trans "More synsets match. Type more to narrow the search." %}
             </span>
         </li>

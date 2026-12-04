@@ -15,13 +15,6 @@
     >{{ word.text | highlight:q }}</button>
     </li>
     {% endfor %}
-    {% if has_more %}
-    <li>
-      <span class="dropdown-item-text small text-secondary">
-        {% trans "More words match. Type more to narrow the search." %}
-      </span>
-    </li>
-    {% endif %}
     {% if can_create %}
     <li class="border-top">
       <button
@@ -44,6 +37,13 @@
         {% blocktrans trimmed with word=q %}
           <strong>{{ word }}</strong> is already linked to this synset.
         {% endblocktrans %}
+      </span>
+    </li>
+    {% endif %}
+    {% if has_more %}
+    <li class="search-results-footer">
+      <span class="dropdown-item-text small text-wrap">
+        {% trans "More words match. Type more to narrow the search." %}
       </span>
     </li>
     {% endif %}

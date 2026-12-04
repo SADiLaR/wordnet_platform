@@ -1,8 +1,9 @@
 {% load i18n %}
 {% comment %}
   The source synset card. Here `synset` is the working synset, the one the page is
-  about, not the synset this card shows. That one is `source_synset`: either the linked
-  source (`synset.copied_from`), or a suggested one.
+  about, not the synset this card shows. That one is `card.source_synset`: either the
+  linked source (`synset.copied_from`), or a suggested one. `card` is the card's own
+  context, so its keys can't clash with the working synset's.
 
   The card has three states, each with its own actions in the header:
   - linked: Change (search for another) and Unlink;
@@ -29,16 +30,16 @@
         class="h6 mb-0 d-flex align-items-baseline gap-1
                {% if not synset.copied_from %}text-body-secondary{% endif %}"
     >
-      {% if source_synset %}
-        {% with wordnet=source_synset.wordnet %}
+      {% if card.source_synset %}
+        {% with wordnet=card.source_synset.wordnet %}
           <a
-              href="{{ source_synset.get_absolute_url }}"
+              href="{{ card.source_synset.get_absolute_url }}"
           >{% blocktrans %}Source synset in {{ wordnet }}{% endblocktrans %}</a>
         {% endwith %}
       {% else %}
         {% trans "Source synset" %}
       {% endif %}
-      {% if source_synset and not synset.copied_from %}
+      {% if card.source_synset and not synset.copied_from %}
         {# A label, not a button: a light pill, unlike the filled buttons #}
         <span
             class="badge rounded-pill bg-secondary bg-opacity-25 text-secondary-emphasis
@@ -66,7 +67,7 @@
               value=""
           >{% trans "Unlink" %}</button>
         </form>
-      {% elif source_synset %}
+      {% elif card.source_synset %}
         <form
             hx-post="{{ link_url }}"
             hx-target="closest .source-synset"
@@ -75,7 +76,7 @@
           <button
               class="btn btn-sm btn-secondary"
               name="target_pk"
-              value="{{ source_synset.pk }}"
+              value="{{ card.source_synset.pk }}"
           >{% trans "Link" %}</button>
         </form>
         <button
@@ -96,30 +97,32 @@
   <div class="card-body">
     {# The search buttons in the header load the search form here #}
     <div class="synset-form"></div>
-    {% if source_synset %}
+    {% if card.source_synset %}
       {% comment %}
         A warning, not an error: many English adjectives are verbs in Bantu languages
         ("be hungry"), so a source with another part of speech may be right, depending
         on the approach of the wordnet development project.
       {% endcomment %}
-      {% if source_synset.pos_id != synset.pos_id %}
+      {% if card.source_synset.pos_id != synset.pos_id %}
         <div
             class="alert alert-warning py-1 px-2 small"
             role="status"
         >
           {% with language=synset.wordnet.language.name pos=synset.pos %}
-          {% with source_language=source_synset.wordnet.language.name source_pos=source_synset.pos %}
+          {% with source_language=card.source_synset.wordnet.language.name %}
+          {% with source_pos=card.source_synset.pos %}
             {% blocktrans trimmed %}
               Different parts of speech: {{ language }} <strong>({{ pos }})</strong>
               vs {{ source_language }} <strong>({{ source_pos }})</strong>.
             {% endblocktrans %}
           {% endwith %}
           {% endwith %}
+          {% endwith %}
         </div>
       {% endif %}
       {# Inside these withs, synset is the source synset; outside them, the working synset #}
-      {% with synset=source_synset senses=source_synset_senses relations=source_relations %}
-      {% with synset_examples=source_synset_examples %}
+      {% with synset=card.source_synset senses=card.senses relations=card.relations %}
+      {% with synset_examples=card.synset_examples %}
         {% include "editor/snippets/_synset_card_body.html" with readonly=True %}
       {% endwith %}
       {% endwith %}

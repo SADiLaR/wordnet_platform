@@ -10,9 +10,9 @@
     <h2 class="h6 mb-0">{% trans "Copies in other wordnets" %}</h2>
   </div>
   <div class="card-body">
-    {% if copied_synsets %}
+    {% if card.copies %}
       <ul class="list-unstyled vstack gap-2 mb-0">
-        {% for copy in copied_synsets %}
+        {% for copy in card.copies %}
           <li class="d-flex flex-wrap align-items-center column-gap-2">
             <span class="text-body-secondary">{{ copy.wordnet }}</span>
             {# Text directly against the tags: whitespace inside <a> gets underlined #}
@@ -40,7 +40,7 @@
       list has only the wordnets without a copy, so the form is left out when every
       wordnet has one.
     {% endcomment %}
-    {% if stub_wordnets %}
+    {% if card.stub_wordnets %}
       <form
           action="{% url 'editor:create_stub' pk=synset.pk %}"
           method="post"
@@ -52,15 +52,15 @@
           choose. The POS starts with the source's, so usually there's nothing to change.
         {% endcomment %}
         <label
-            for="{{ stub_form.wordnet.id_for_label }}"
+            for="{{ card.stub_form.wordnet.id_for_label }}"
             class="visually-hidden"
-        >{{ stub_form.wordnet.label }}</label>
-        {{ stub_form.wordnet }}
+        >{{ card.stub_form.wordnet.label }}</label>
+        {{ card.stub_form.wordnet }}
         <label
-            for="{{ stub_form.pos.id_for_label }}"
+            for="{{ card.stub_form.pos.id_for_label }}"
             class="visually-hidden"
-        >{{ stub_form.pos.label }}</label>
-        {{ stub_form.pos }}
+        >{{ card.stub_form.pos.label }}</label>
+        {{ card.stub_form.pos }}
         <button class="btn btn-sm btn-primary">{% trans "Create stub" %}</button>
       </form>
     {% endif %}

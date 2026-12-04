@@ -690,7 +690,9 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 4):
             with self.settings(SOURCE_WORDNET_ID=self.wordnet_2.pk):
                 response = self.client.get(self._get_synset_detail_url(self.synset_f))
-            self.assertEqual(response.context["source_synset"], self.synset_d)
+            self.assertEqual(
+                response.context["source_card"]["source_synset"], self.synset_d
+            )
 
     def test_copied_source_synset(self):
         # Queries:
@@ -702,7 +704,9 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 3):
             with self.settings(SOURCE_WORDNET_ID=self.wordnet_2.pk):
                 response = self.client.get(self._get_synset_detail_url(self.synset_e))
-            self.assertEqual(response.context["source_synset"], self.synset_d)
+            self.assertEqual(
+                response.context["source_card"]["source_synset"], self.synset_d
+            )
 
     def test_synset_detail_no_relations(self):
         # synset_a has no relations and no source synset (no Princeton ID, not copied)
@@ -831,7 +835,7 @@ class EditorViewTest(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "editor/snippets/_source_synset.html")
         self.assertTemplateNotUsed(response, "editor/synset_detail.html")
-        self.assertEqual(response.context["source_synset"], self.synset_d)
+        self.assertEqual(response.context["card"]["source_synset"], self.synset_d)
         self._assert_source_card(response, "linked")
         self.assertContains(response, "just-saved", count=1)
         # A different part of speech warns, but doesn't block the link
@@ -912,7 +916,7 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + 6):
             response = self._post_link_synset(self.synset_e, self.synset_d.pk)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["source_synset"], self.synset_d)
+        self.assertEqual(response.context["card"]["source_synset"], self.synset_d)
         # Every save adds a history record, so an unchanged count means no save
         self.assertEqual(self.synset_e.history.count(), history_count)
         # Nothing changed, but the card still shows the click was handled
@@ -937,7 +941,7 @@ class EditorViewTest(TestCase):
             response = self._post_link_synset(self.synset_e, "")
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "editor/snippets/_source_synset.html")
-        self.assertIsNone(response.context["source_synset"])
+        self.assertIsNone(response.context["card"]["source_synset"])
         self._assert_source_card(response, "none")
         self.assertContains(response, "just-saved", count=1)
         self.synset_e.refresh_from_db()
@@ -971,7 +975,7 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + 8):
             response = self._post_link_synset(self.synset_f, "")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["source_synset"], self.synset_d)
+        self.assertEqual(response.context["card"]["source_synset"], self.synset_d)
         self._assert_source_card(response, "suggested")
         self.assertContains(response, "just-saved", count=1)
         self.synset_f.refresh_from_db()
@@ -1015,7 +1019,7 @@ class EditorViewTest(TestCase):
         # fetch synset_d (with pos, wordnet, language, and the same for copied_from)
         # relations of synset_d (_synset_card_context)
         # copies of synset_d, with their wordnets (_copied_synsets)
-        # wordnets for the stub dropdown (_source_synset_card_context)
+        # wordnets for the stub dropdown (_copies_card_context)
         # synset examples of synset_d (template)
         # senses of synset_d (none, so no example prefetch)
         # (no concern checks: a source synset gets no QA warnings)
@@ -1040,7 +1044,7 @@ class EditorViewTest(TestCase):
         self.assertTemplateNotUsed(response, "editor/snippets/_source_synset.html")
         self.assertTemplateUsed(response, "editor/snippets/_copied_synsets.html")
         # The source synset context returned early: no source synset was looked up
-        self.assertTrue(response.context["in_source_wordnet"])
+        self.assertIn("copies_card", response.context)
         self.assertNotIn("source_synset", response.context)
         # Both copies are linked; only synset_f, which isn't linked, is a suggestion
         for copy in (self.synset_e, self.synset_f):
@@ -1130,10 +1134,12 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + 8):
             with self.settings(SOURCE_WORDNET_ID=self.wordnet_2.pk):
                 response = self.client.get(self._get_synset_detail_url(synset))
-        self.assertEqual(response.context["copied_synsets"], [])
+        self.assertEqual(response.context["copies_card"]["copies"], [])
         self.assertContains(response, "Not copied to any wordnet yet.")
         # Every wordnet but the source can have a stub
-        self.assertEqual(response.context["stub_wordnets"], [self.wordnet])
+        self.assertEqual(
+            response.context["copies_card"]["stub_wordnets"], [self.wordnet]
+        )
         self.assertContains(
             response, reverse("editor:create_stub", kwargs={"pk": synset.pk})
         )
@@ -1504,7 +1510,9 @@ class EditorViewTest(TestCase):
             )
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.context["definition_form"].errors)
-        self.assertEqual(response.context["source_synset"], self.synset_d)
+        self.assertEqual(
+            response.context["source_card"]["source_synset"], self.synset_d
+        )
         self.synset_e.refresh_from_db()
         self.assertEqual(self.synset_e.definition, old_def)
 
@@ -2429,7 +2437,7 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 4):
             response = self.client.get(self._get_synset_detail_url(self.synset_e))
         self.assertContains(response, "n Bronvoorbeeld.")
-        (shown_sense,) = response.context["source_synset_senses"]
+        (shown_sense,) = response.context["source_card"]["senses"]
         self.assertEqual(
             [example.text for example in shown_sense.senseexample_set.all()],
             ["'n Bronvoorbeeld."],

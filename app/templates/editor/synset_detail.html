@@ -46,10 +46,10 @@
     {% endif %}
   </div>
   <div class="col-md-6">
-    {% if in_source_wordnet %}
-      {% include "editor/snippets/_copied_synsets.html" %}
+    {% if copies_card %}
+      {% include "editor/snippets/_copied_synsets.html" with card=copies_card %}
     {% else %}
-      {% include "editor/snippets/_source_synset.html" %}
+      {% include "editor/snippets/_source_synset.html" with card=source_card %}
     {% endif %}
   </div>
 

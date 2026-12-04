@@ -471,65 +471,62 @@ def _copied_synsets(source_synset):
     )
 
 
+def _copies_card_context(synset):
+    """Context for the copies card, on the page of a synset in the source wordnet."""
+    copies = list(_copied_synsets(synset))
+    # A stub can be created in any other wordnet that doesn't have a copy yet
+    stub_wordnets = (
+        Wordnet.objects.exclude(pk=settings.SOURCE_WORDNET_ID)
+        .exclude(pk__in={copy.wordnet_id for copy in copies})
+        .order_by("name", "pk")
+    )
+    # The stub starts with the source's POS, which the user can change. If that
+    # POS isn't allowed, nothing is preselected and the user has to choose.
+    stub_form = NewSynsetForm(initial={"pos": synset.pos_id}, auto_id="stub-%s")
+    stub_form.fields["wordnet"].queryset = stub_wordnets
+    # Smaller dropdowns, to fit the card
+    for field in stub_form.fields.values():
+        field.widget.attrs["class"] = "form-select form-select-sm w-auto"
+    return {
+        "copies": copies,
+        "stub_wordnets": list(stub_wordnets),
+        "stub_form": stub_form,
+    }
+
+
 def _source_synset_card_context(synset):
     """Context for the source synset card: the linked source, or else a guess."""
-    # Synsets in the source wordnet have no source, so the page shows their copies
-    # instead of the source card
-    if synset.wordnet_id == settings.SOURCE_WORDNET_ID:
-        copied_synsets = list(_copied_synsets(synset))
-        # A stub can be created in any other wordnet that doesn't have a copy yet
-        stub_wordnets = (
-            Wordnet.objects.exclude(pk=settings.SOURCE_WORDNET_ID)
-            .exclude(pk__in={copy.wordnet_id for copy in copied_synsets})
-            .order_by("name", "pk")
-        )
-        # The stub starts with the source's POS, which the user can change. If that
-        # POS isn't allowed, nothing is preselected and the user has to choose.
-        stub_form = NewSynsetForm(initial={"pos": synset.pos_id}, auto_id="stub-%s")
-        stub_form.fields["wordnet"].queryset = stub_wordnets
-        # Smaller dropdowns, to fit the card
-        for field in stub_form.fields.values():
-            field.widget.attrs["class"] = "form-select form-select-sm w-auto"
-        return {
-            "synset": synset,
-            "in_source_wordnet": True,
-            "copied_synsets": copied_synsets,
-            "stub_wordnets": list(stub_wordnets),
-            "stub_form": stub_form,
-        }
-
     if synset.copied_from_id:
         source_synset = synset.copied_from
     else:
         source_synset = _guess_source_synset(synset)
 
-    source_synset_senses = []
-    source_synset_examples = []
-    source_relations = None
-    if source_synset:
-        source_synset_senses = _senses(source_synset)
-        source_synset_examples = _synset_examples(source_synset)
-        source_relations = _build_relations(source_synset.pk)
-
+    if not source_synset:
+        return {"source_synset": None}
     return {
-        "synset": synset,
-        "in_source_wordnet": False,
         "source_synset": source_synset,
-        "source_synset_senses": source_synset_senses,
-        "source_synset_examples": source_synset_examples,
-        "source_relations": source_relations,
+        "senses": _senses(source_synset),
+        "synset_examples": _synset_examples(source_synset),
+        "relations": _build_relations(source_synset.pk),
     }
 
 
 def _synset_page_context(request, **kwargs):
-    """Context for the whole synset page: the synset, its source card and its lock.
+    """Context for the whole synset page: the synset, the card beside it and its lock.
 
-    Takes the same arguments as `_synset_card_context()`. A synset locked to someone
-    else is shown read-only, with who has it.
+    Takes the same arguments as `_synset_card_context()`. The card beside the synset
+    gets its own dict, under `copies_card` for a synset in the source wordnet, else
+    `source_card`, so that its keys can't clash with the synset's. A synset locked to
+    someone else is shown read-only, with who has it.
     """
     context = _synset_card_context(**kwargs)
     synset = context["synset"]
-    context.update(_source_synset_card_context(synset))
+    # Synsets in the source wordnet have no source, so the page shows their copies
+    # instead of the source card
+    if synset.wordnet_id == settings.SOURCE_WORDNET_ID:
+        context["copies_card"] = _copies_card_context(synset)
+    else:
+        context["source_card"] = _source_synset_card_context(synset)
     # A synset in the source wordnet is read-only anyway, so its lock doesn't matter
     lock = None if context["readonly"] else _lock(synset)
     context["lock"] = lock
@@ -1041,9 +1038,12 @@ def link_synset_htmx(request, pk):
     synset.copied_from = target_synset
     if changed:
         synset.save(update_fields=["copied_from"])
-    context = _source_synset_card_context(synset)
-    # Briefly highlights the card, so the user sees the result of their click
-    context["just_saved"] = True
+    context = {
+        "synset": synset,
+        "card": _source_synset_card_context(synset),
+        # Briefly highlights the card, so the user sees the result of their click
+        "just_saved": True,
+    }
     return render(request, "editor/snippets/_source_synset.html", context)
 
 

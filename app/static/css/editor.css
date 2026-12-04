@@ -209,6 +209,11 @@ code {
   overflow-y: auto;
 }
 
+/* Set apart from the results, so it's clear where they end. */
+.search-results-footer {
+  border-top: 2px solid var(--bs-body-color);
+}
+
 /* ── Inline editable forms ── */
 .inline-actions {
   display: none;

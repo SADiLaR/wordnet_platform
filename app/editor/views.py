@@ -30,7 +30,12 @@ from lex.models import (
     Wordnet,
 )
 
-from .filters import MIN_CONTAINS_SEARCH_LENGTH, AssignmentFilter, SynsetFilter, make_search_qs
+from .filters import (
+    MIN_CONTAINS_SEARCH_LENGTH,
+    AssignmentFilter,
+    SynsetFilter,
+    make_search_qs,
+)
 from .forms import DefinitionForm, NewSynsetForm, SenseExampleForm
 from .models import Assignment
 
@@ -799,11 +804,14 @@ def search_synsets_htmx(request, pk):
         word__language_id=wordnet.language_id,
         word__text__unaccent__iexact=q,
     )
-
+    if len(q) < MIN_CONTAINS_SEARCH_LENGTH:
+        short_whole_words = True
+    else:
+        short_whole_words = False
     all_matches = list(
-        make_search_qs(synsets, q, language_id=wordnet.language_id).annotate(
-            is_exact=Exists(exact_word_q)
-        )
+        make_search_qs(
+            synsets, q, short_whole_words, language_id=wordnet.language_id
+        ).annotate(is_exact=Exists(exact_word_q))
     )
     exact_synsets = []
     other_synsets = []
@@ -817,6 +825,8 @@ def search_synsets_htmx(request, pk):
         "q": q,
         "synsets": exact_synsets + other_synsets[:SEARCH_RESULTS_LIMIT],
         "has_more": len(other_synsets) > SEARCH_RESULTS_LIMIT,
+        "whole_words_only": short_whole_words,
+        "min_contains_length": MIN_CONTAINS_SEARCH_LENGTH,
     }
     return render(
         request,

@@ -28,6 +28,7 @@ class Assignment(models.Model):
         User, on_delete=models.PROTECT, related_name="assignments_made"
     )
     goal = models.CharField(choices=Goal, max_length=20, default=Goal.TO_COMPLETE)
+    instructions = models.TextField(blank=True, default="")
     # CASCADE on both synsets: work on a synset that has been deleted is gone
     # too. The history keeps a record of the assignment.
     source_synset = models.ForeignKey(
@@ -45,8 +46,9 @@ class Assignment(models.Model):
         related_name="target_assignments",
     )
     target_wordnet = models.ForeignKey(Wordnet, on_delete=models.CASCADE, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    done_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(_("created"), auto_now_add=True)
+    due_date = models.DateField(null=True, blank=True)
+    completion_date = models.DateTimeField(null=True, blank=True)
     history = HistoricalRecords()
 
     class Meta:
@@ -78,7 +80,7 @@ class Assignment(models.Model):
             # "to complete" assignment to be done.
             models.UniqueConstraint(
                 fields=["target_synset", "goal"],
-                condition=Q(done_at__isnull=True),
+                condition=Q(completion_date__isnull=True),
                 name="assignment_one_open_per_goal_target",
                 violation_error_message=_(
                     "This synset already has an open assignment with this goal."
@@ -86,7 +88,7 @@ class Assignment(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["source_synset", "target_wordnet", "goal"],
-                condition=Q(done_at__isnull=True),
+                condition=Q(completion_date__isnull=True),
                 name="assignment_one_open_per_goal_source",
                 violation_error_message=_(
                     "There already is an open assignment with this goal to copy "

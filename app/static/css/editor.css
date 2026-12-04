@@ -244,3 +244,39 @@ code {
 .next-step-action {
   min-width: var(--next-step-action-width);
 }
+
+/* Long instructions show two lines; click to read the rest. */
+.instructions,
+.instructions-text {
+  max-width: 40ch;
+}
+
+.instructions-text {
+  white-space: pre-line;
+}
+
+.instructions summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.instructions summary::-webkit-details-marker {
+  display: none;
+}
+
+.instructions-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: pre-line;
+}
+
+.instructions-less,
+.instructions[open] .instructions-preview {
+  display: none;
+}
+
+.instructions[open] .instructions-less {
+  display: inline;
+}

@@ -5,20 +5,20 @@ from simple_history.admin import SimpleHistoryAdmin
 from editor.models import Assignment
 
 
-class DoneFilter(admin.SimpleListFilter):
-    """Filter assignments by whether they are done, in words rather than by date."""
+class CompletedFilter(admin.SimpleListFilter):
+    """Filter assignments by whether they are completed, in words rather than by date."""
 
-    title = _("done status")
-    parameter_name = "done"
+    title = _("completed")
+    parameter_name = "completed"
 
     def lookups(self, request, model_admin):
-        return [("yes", _("Done")), ("no", _("Not done"))]
+        return [("yes", _("Completed")), ("no", _("Not completed"))]
 
     def queryset(self, request, queryset):
         if self.value() == "yes":
-            return queryset.filter(done_at__isnull=False)
+            return queryset.filter(completion_date__isnull=False)
         if self.value() == "no":
-            return queryset.filter(done_at__isnull=True)
+            return queryset.filter(completion_date__isnull=True)
         return queryset
 
 
@@ -28,18 +28,20 @@ class AssignmentAdmin(SimpleHistoryAdmin):
         "goal",
         "user",
         "assigner",
-        DoneFilter,
+        CompletedFilter,
     ]
     list_display = [
         "__str__",
         "user",
         "goal",
+        "instructions",
         "target_wordnet",
         "source_synset",
         "target_synset",
         "assigner",
         "created_at",
-        "done_at",
+        "due_date",
+        "completion_date",
     ]
     ordering = ["-created_at", "-pk"]
     raw_id_fields = [

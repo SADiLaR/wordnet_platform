@@ -80,7 +80,7 @@ def _lock(synset):
     until the completing is done.
     """
     open_assignments = Assignment.objects.filter(
-        target_synset=synset, done_at__isnull=True
+        target_synset=synset, completion_date__isnull=True
     ).select_related("user")
     return _lock_among(open_assignments)
 
@@ -240,18 +240,18 @@ def work_list(request):
     """
     show_done = request.GET.get("tab") == "done"
     assignments = Assignment.objects.filter(
-        user=request.user, done_at__isnull=not show_done
+        user=request.user, completion_date__isnull=not show_done
     ).select_related("target_synset", "source_synset", "target_wordnet")
     if show_done:
         # The most recently done first
-        assignments = assignments.order_by("-done_at", "-pk")
+        assignments = assignments.order_by("-completion_date", "-pk")
     else:
         # Oldest first: the work that has waited longest
         assignments = assignments.order_by("created_at", "pk")
         # Each row's synset with its open assignments (and their users), to work out
         # its lock below. One query for the whole page.
         open_assignments = Assignment.objects.filter(
-            done_at__isnull=True
+            completion_date__isnull=True
         ).select_related("user")
         assignments = assignments.prefetch_related(
             Prefetch(
@@ -271,7 +271,7 @@ def work_list(request):
         #         Assignment.objects.filter(
         #             target_synset=OuterRef("target_synset"),
         #             goal=Assignment.Goal.TO_COMPLETE,
-        #             done_at__isnull=True,
+        #             completion_date__isnull=True,
         #         )
         #         .exclude(pk=OuterRef("pk"))
         #         .annotate(

@@ -2868,7 +2868,9 @@ class WorkListTest(TestCase):
         self._set_dates(older, created_at=self._days_ago(2))
         other_user = User.objects.create_user(username="otheruser")
         self._assign(user=other_user, target_synset=self._synset("iemand anders s'n"))
-        self._assign(target_synset=self._synset("klaar"), done_at=timezone.now())
+        self._assign(
+            target_synset=self._synset("klaar"), completion_date=timezone.now()
+        )
 
         # Queries:
         # LOGIN_QUERIES
@@ -2971,7 +2973,9 @@ class WorkListTest(TestCase):
     def test_review_stops_waiting_once_completing_is_done(self):
         synset = self._synset("voltooi", status=Synset.Status.COMPLETE)
         completer = User.objects.create_user(username="completer")
-        self._assign(user=completer, target_synset=synset, done_at=timezone.now())
+        self._assign(
+            user=completer, target_synset=synset, completion_date=timezone.now()
+        )
         self._assign(target_synset=synset, goal=Assignment.Goal.TO_REVIEW)
 
         # Queries: as in test_lists_only_own_open_work_oldest_first
@@ -2984,8 +2988,8 @@ class WorkListTest(TestCase):
     def test_done_tab_lists_done_work_most_recent_first(self):
         earlier = self._assign(target_synset=self._synset("vroeër klaar"))
         recent = self._assign(target_synset=self._synset("onlangs klaar"))
-        self._set_dates(earlier, done_at=self._days_ago(2))
-        self._set_dates(recent, done_at=self._days_ago(1))
+        self._set_dates(earlier, completion_date=self._days_ago(2))
+        self._set_dates(recent, completion_date=self._days_ago(1))
         self._assign(target_synset=self._synset("oop"))
 
         # Queries: as in test_lists_only_own_open_work_oldest_first, for done work
@@ -3242,7 +3246,7 @@ class AssignmentModelTest(TestCase):
             review.full_clean()  # Valid: doesn't raise.
 
         # Once the work is done, the same goal can be assigned again
-        to_complete.done_at = timezone.now()
+        to_complete.completion_date = timezone.now()
         to_complete.save()
         same_target.full_clean()  # Valid: doesn't raise.
 
@@ -3267,8 +3271,8 @@ class AssignmentAdminTest(TestCase):
             "source_synset": "",
             "target_synset": self.synset.pk,
             "target_wordnet": "",
-            "done_at_0": "",
-            "done_at_1": "",
+            "completion_date_0": "",
+            "completion_date_1": "",
             **kwargs,
         }
 
@@ -3307,15 +3311,15 @@ class AssignmentAdminTest(TestCase):
         self.assertEqual(assignment.goal, Assignment.Goal.TO_REVIEW)
         self.assertEqual(assignment.assigner, self.marissa)
 
-    def test_done_filter(self):
-        done = Assignment.objects.create(
+    def test_completed_filter(self):
+        completed = Assignment.objects.create(
             user=self.linguist,
             assigner=self.marissa,
             target_synset=self.synset,
             target_wordnet=self.wordnet,
-            done_at=timezone.now(),
+            completion_date=timezone.now(),
         )
-        not_done = Assignment.objects.create(
+        not_completed = Assignment.objects.create(
             user=self.marissa,
             assigner=self.marissa,
             target_synset=self.synset,
@@ -3324,9 +3328,9 @@ class AssignmentAdminTest(TestCase):
         url = reverse("admin:editor_assignment_changelist")
 
         # No assertNumQueries: this is Django's admin view, not one of ours.
-        for value, expected in [("yes", [done]), ("no", [not_done])]:
-            with self.subTest(done=value):
-                response = self.client.get(url, {"done": value})
+        for value, expected in [("yes", [completed]), ("no", [not_completed])]:
+            with self.subTest(completed=value):
+                response = self.client.get(url, {"completed": value})
                 self.assertQuerySetEqual(response.context["cl"].queryset, expected)
 
 
@@ -3350,7 +3354,7 @@ class LockTest(TestCase):
             goal=goal,
             target_synset=self.synset,
             target_wordnet=self.wordnet,
-            done_at=timezone.now() if done else None,
+            completion_date=timezone.now() if done else None,
         )
 
     def test_not_assigned(self):

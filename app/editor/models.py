@@ -28,6 +28,7 @@ class Assignment(models.Model):
         User, on_delete=models.PROTECT, related_name="assignments_made"
     )
     goal = models.CharField(choices=Goal, max_length=20, default=Goal.TO_COMPLETE)
+    instructions = models.TextField(blank=True, default="")
     # CASCADE on both synsets: work on a synset that has been deleted is gone
     # too. The history keeps a record of the assignment.
     source_synset = models.ForeignKey(
@@ -46,7 +47,12 @@ class Assignment(models.Model):
     )
     target_wordnet = models.ForeignKey(Wordnet, on_delete=models.CASCADE, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
-    done_at = models.DateTimeField(null=True, blank=True)
+    due_date = models.DateField(null=True, blank=True)
+    done_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=_("When the work was done. Leave empty while it is still open."),
+    )
     history = HistoricalRecords()
 
     class Meta:
@@ -56,6 +62,7 @@ class Assignment(models.Model):
         # both, and both constraints apply. A row whose synset is empty never
         # clashes on that synset's constraint, because NULLs are never equal in
         # a unique constraint.
+        # conflicting_synsets() below mirrors the target_synset constraints.
         constraints = [
             # One assignment per person per synset, so nobody reviews their own work.
             models.UniqueConstraint(
@@ -97,6 +104,21 @@ class Assignment(models.Model):
 
     def __str__(self):
         return f"Assignment\xa0{self.pk}"
+
+    @classmethod
+    def conflicting_synsets(cls, user, goal, synset_ids):
+        """The ids of the synsets that can't get a new assignment for this user and goal.
+
+        These are the synsets the target_synset constraints above would reject:
+        ones the user already has an assignment on, or that already have an open
+        assignment with this goal.
+        """
+        return set(
+            cls.objects.filter(
+                Q(user=user) | Q(goal=goal, done_at__isnull=True),
+                target_synset_id__in=synset_ids,
+            ).values_list("target_synset_id", flat=True)
+        )
 
     def goal_reached(self):
         """Whether the synset's status has reached the goal, so the work can be done.

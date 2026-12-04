@@ -18,8 +18,10 @@ from editor.filters import SynsetFilter
 from editor.models import Assignment
 from editor.templatetags.editor import highlight
 from editor.views import (
+    _can_edit,
     _copied_synsets,
     _guess_source_synset,
+    _lock,
     _normalise_word_text,
     _pos_not_allowed_error,
     _synset_examples,
@@ -54,8 +56,9 @@ CONCERN_CHECKS = sum(
 # relations of the synset
 # senses of the synset
 # non-empty synset examples
+# open assignments of the synset, with their users (the lock)
 # concern checks
-SYNSET_DETAIL_QUERIES = 4 + CONCERN_CHECKS
+SYNSET_DETAIL_QUERIES = 5 + CONCERN_CHECKS
 
 # relations of the synset
 # senses with words
@@ -736,7 +739,9 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 4):
             with self.settings(SOURCE_WORDNET_ID=self.wordnet_2.pk):
                 response = self.client.get(self._get_synset_detail_url(self.synset_f))
-            self.assertEqual(response.context["source_synset"], self.synset_d)
+            self.assertEqual(
+                response.context["source_card"]["source_synset"], self.synset_d
+            )
 
     def test_copied_source_synset(self):
         # Queries:
@@ -748,7 +753,9 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 3):
             with self.settings(SOURCE_WORDNET_ID=self.wordnet_2.pk):
                 response = self.client.get(self._get_synset_detail_url(self.synset_e))
-            self.assertEqual(response.context["source_synset"], self.synset_d)
+            self.assertEqual(
+                response.context["source_card"]["source_synset"], self.synset_d
+            )
 
     def test_synset_detail_no_relations(self):
         # synset_a has no relations and no source synset (no Princeton ID, not copied)
@@ -788,7 +795,7 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # SYNSET_DETAIL_QUERIES
-        # relations of synset_d (_source_synset_context)
+        # relations of synset_d (_source_synset_card_context)
         # senses of synset_d (none, so no example prefetch)
         # synset examples of synset_d
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 3):
@@ -866,17 +873,18 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_a (with pos, wordnet__language)
+        # open assignments of the synset, with their users (the lock)
         # fetch synset_d (target, with pos, wordnet__language)
         # update synset_a
         # insert history record
-        # relations of synset_d (_source_synset_context)
+        # relations of synset_d (_source_synset_card_context)
         # senses of synset_d (none, so no example prefetch)
-        with self.assertNumQueries(LOGIN_QUERIES + 7):
+        with self.assertNumQueries(LOGIN_QUERIES + 8):
             response = self._post_link_synset(self.synset_a, self.synset_d.pk)
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "editor/snippets/_source_synset.html")
         self.assertTemplateNotUsed(response, "editor/synset_detail.html")
-        self.assertEqual(response.context["source_synset"], self.synset_d)
+        self.assertEqual(response.context["card"]["source_synset"], self.synset_d)
         self._assert_source_card(response, "linked")
         self.assertContains(response, "just-saved", count=1)
         # A different part of speech warns, but doesn't block the link
@@ -900,12 +908,13 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_a (with pos, wordnet__language)
+        # open assignments of the synset, with their users (the lock)
         # fetch noun_source (target, with pos, wordnet__language)
         # update synset_a
         # insert history record
-        # relations of noun_source (_source_synset_context)
+        # relations of noun_source (_source_synset_card_context)
         # senses of noun_source (none, so no example prefetch)
-        with self.assertNumQueries(LOGIN_QUERIES + 7):
+        with self.assertNumQueries(LOGIN_QUERIES + 8):
             response = self._post_link_synset(self.synset_a, noun_source.pk)
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Different parts of speech")
@@ -917,8 +926,9 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_a (with pos, wordnet__language)
+        # open assignments of the synset, with their users (the lock)
         # fetch synset_c (target, filtered on the source wordnet: no match)
-        with self.assertNumQueries(LOGIN_QUERIES + 2):
+        with self.assertNumQueries(LOGIN_QUERIES + 3):
             response = self._post_link_synset(self.synset_a, self.synset_c.pk)
         self.assertEqual(response.status_code, 404)
         self.synset_a.refresh_from_db()
@@ -931,8 +941,9 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_d (with pos, wordnet__language)
+        # open assignments of the synset, with their users (the lock)
         # fetch synset_d as target (excluded: no match)
-        with self.assertNumQueries(LOGIN_QUERIES + 2):
+        with self.assertNumQueries(LOGIN_QUERIES + 3):
             response = self._post_link_synset(self.synset_d, self.synset_d.pk)
         self.assertEqual(response.status_code, 404)
         self.synset_d.refresh_from_db()
@@ -944,16 +955,17 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_e (with pos, wordnet__language)
+        # open assignments of the synset, with their users (the lock)
         # fetch synset_d (target, with pos, wordnet__language)
         # (no update or history record: nothing changed)
-        # relations of synset_d (_source_synset_context)
+        # relations of synset_d (_source_synset_card_context)
         # senses of synset_d (none, so no example prefetch)
         # Only this count checks that the card reuses the fetched target, rather than
         # loading synset_e's source, its wordnet, language and POS again
-        with self.assertNumQueries(LOGIN_QUERIES + 5):
+        with self.assertNumQueries(LOGIN_QUERIES + 6):
             response = self._post_link_synset(self.synset_e, self.synset_d.pk)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["source_synset"], self.synset_d)
+        self.assertEqual(response.context["card"]["source_synset"], self.synset_d)
         # Every save adds a history record, so an unchanged count means no save
         self.assertEqual(self.synset_e.history.count(), history_count)
         # Nothing changed, but the card still shows the click was handled
@@ -969,15 +981,16 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_e (with pos, wordnet__language)
+        # open assignments of the synset, with their users (the lock)
         # (an empty target_pk: no target to fetch)
         # update synset_e
         # insert history record
         # (no guess: no Princeton ID)
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self._post_link_synset(self.synset_e, "")
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "editor/snippets/_source_synset.html")
-        self.assertIsNone(response.context["source_synset"])
+        self.assertIsNone(response.context["card"]["source_synset"])
         self._assert_source_card(response, "none")
         self.assertContains(response, "just-saved", count=1)
         self.synset_e.refresh_from_db()
@@ -1001,16 +1014,17 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_f (with pos, wordnet__language)
+        # open assignments of the synset, with their users (the lock)
         # update synset_f
         # insert history record
         # guess the source synset (finds synset_d, with pos, wordnet__language)
-        # relations of synset_d (_source_synset_context)
+        # relations of synset_d (_source_synset_card_context)
         # synset examples of synset_d (_synset_card_body.html)
         # senses of synset_d (none, so no example prefetch)
-        with self.assertNumQueries(LOGIN_QUERIES + 7):
+        with self.assertNumQueries(LOGIN_QUERIES + 8):
             response = self._post_link_synset(self.synset_f, "")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["source_synset"], self.synset_d)
+        self.assertEqual(response.context["card"]["source_synset"], self.synset_d)
         self._assert_source_card(response, "suggested")
         self.assertContains(response, "just-saved", count=1)
         self.synset_f.refresh_from_db()
@@ -1023,9 +1037,10 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_a (with pos, wordnet__language)
+        # open assignments of the synset, with their users (the lock)
         # (no update or history record: nothing was linked)
         # (no guess: no Princeton ID)
-        with self.assertNumQueries(LOGIN_QUERIES + 1):
+        with self.assertNumQueries(LOGIN_QUERIES + 2):
             response = self._post_link_synset(self.synset_a, "")
         self.assertEqual(response.status_code, 200)
         self._assert_source_card(response, "none")
@@ -1051,9 +1066,9 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_d (with pos, wordnet, language, and the same for copied_from)
-        # relations of synset_d (_synset_context)
+        # relations of synset_d (_synset_card_context)
         # copies of synset_d, with their wordnets (_copied_synsets)
-        # wordnets for the stub dropdown (_source_synset_context)
+        # wordnets for the stub dropdown (_copies_card_context)
         # synset examples of synset_d (template)
         # senses of synset_d (none, so no example prefetch)
         # (no concern checks: a source synset gets no QA warnings)
@@ -1078,7 +1093,7 @@ class EditorViewTest(TestCase):
         self.assertTemplateNotUsed(response, "editor/snippets/_source_synset.html")
         self.assertTemplateUsed(response, "editor/snippets/_copied_synsets.html")
         # The source synset context returned early: no source synset was looked up
-        self.assertTrue(response.context["in_source_wordnet"])
+        self.assertIn("copies_card", response.context)
         self.assertNotIn("source_synset", response.context)
         # Both copies are linked; only synset_f, which isn't linked, is a suggestion
         for copy in (self.synset_e, self.synset_f):
@@ -1158,7 +1173,7 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset (with pos, wordnet, language, and the same for copied_from)
-        # relations of synset (_synset_context)
+        # relations of synset (_synset_card_context)
         # copies of synset (_copied_synsets)
         # wordnets without a copy, to decide whether to show the form
         # synset examples of synset (template)
@@ -1168,10 +1183,12 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + 8):
             with self.settings(SOURCE_WORDNET_ID=self.wordnet_2.pk):
                 response = self.client.get(self._get_synset_detail_url(synset))
-        self.assertEqual(response.context["copied_synsets"], [])
+        self.assertEqual(response.context["copies_card"]["copies"], [])
         self.assertContains(response, "Not copied to any wordnet yet.")
         # Every wordnet but the source can have a stub
-        self.assertEqual(response.context["stub_wordnets"], [self.wordnet])
+        self.assertEqual(
+            response.context["copies_card"]["stub_wordnets"], [self.wordnet]
+        )
         self.assertContains(
             response, reverse("editor:create_stub", kwargs={"pk": synset.pk})
         )
@@ -1447,7 +1464,7 @@ class EditorViewTest(TestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_status_htmx_post_non_complete(self):
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.post(
                 self._get_synset_status_htmx_url(self.synset_a),
                 {"new_status": Synset.Status.DRAFT},
@@ -1460,7 +1477,7 @@ class EditorViewTest(TestCase):
 
     def test_status_htmx_post_complete_triggers_warning(self):
         with self.subTest("no words, no relations"):
-            with self.assertNumQueries(LOGIN_QUERIES + 3):
+            with self.assertNumQueries(LOGIN_QUERIES + 4):
                 response = self.client.post(
                     self._get_synset_status_htmx_url(self.synset_a),
                     {"new_status": Synset.Status.COMPLETE},
@@ -1470,7 +1487,7 @@ class EditorViewTest(TestCase):
             self.assertEqual(self.synset_a.status, Synset.Status.STUB)
 
         with self.subTest("missing usage example"):
-            with self.assertNumQueries(LOGIN_QUERIES + 5):
+            with self.assertNumQueries(LOGIN_QUERIES + 6):
                 response = self.client.post(
                     self._get_synset_status_htmx_url(self.synset_c),
                     {"new_status": Synset.Status.COMPLETE},
@@ -1480,7 +1497,7 @@ class EditorViewTest(TestCase):
             self.assertEqual(self.synset_c.status, Synset.Status.STUB)
 
     def test_status_htmx_post_complete_force_save(self):
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.post(
                 self._get_synset_status_htmx_url(self.synset_a),
                 {"new_status": Synset.Status.COMPLETE, "force_save": True},
@@ -1491,7 +1508,7 @@ class EditorViewTest(TestCase):
         self.assertEqual(self.synset_a.status, Synset.Status.COMPLETE)
 
     def test_status_htmx_post_complete_no_warning_when_complete(self):
-        with self.assertNumQueries(LOGIN_QUERIES + 7):
+        with self.assertNumQueries(LOGIN_QUERIES + 8):
             response = self.client.post(
                 self._get_synset_status_htmx_url(self.synset_b),
                 {"new_status": Synset.Status.COMPLETE},
@@ -1508,9 +1525,10 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_a
+        # open assignments of the synset, with their users (the lock)
         # update synset_a
         # insert history record
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.post(
                 self._get_synset_definition_url(self.synset_a),
                 {"definition": new_def},
@@ -1530,17 +1548,20 @@ class EditorViewTest(TestCase):
         # Queries (the same as loading the page):
         # LOGIN_QUERIES
         # SYNSET_DETAIL_QUERIES
-        # relations of synset_d (_source_synset_context)
+        # open assignments of the synset, with their users (the lock)
+        # relations of synset_d (_source_synset_card_context)
         # senses of synset_d (none, so no example prefetch)
         # synset examples of synset_d
-        with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 1 + SYNSET_DETAIL_QUERIES + 3):
             response = self.client.post(
                 self._get_synset_definition_url(self.synset_e),
                 {"definition": ""},
             )
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.context["definition_form"].errors)
-        self.assertEqual(response.context["source_synset"], self.synset_d)
+        self.assertEqual(
+            response.context["source_card"]["source_synset"], self.synset_d
+        )
         self.synset_e.refresh_from_db()
         self.assertEqual(self.synset_e.definition, old_def)
 
@@ -1567,11 +1588,12 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset
+        # open assignments of the synset, with their users (the lock)
         # fetch synset example
         # DELETE example
         # INSERT synset example history
         # fetch updated synset example
-        with self.assertNumQueries(LOGIN_QUERIES + 5):
+        with self.assertNumQueries(LOGIN_QUERIES + 6):
             response = self.client.post(
                 self._get_delete_synset_example_url(self.synset_a, synset_example)
             )
@@ -1627,6 +1649,7 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_a
+        # open assignments of the synset, with their users (the lock)
         # fetch synset_b (target)
         # fetch rel_type
         # circular exists()
@@ -1636,7 +1659,7 @@ class EditorViewTest(TestCase):
         # status save
         # history (synset)
         # RELATIONS_SECTION_QUERIES
-        with self.assertNumQueries(LOGIN_QUERIES + 9 + RELATIONS_SECTION_QUERIES):
+        with self.assertNumQueries(LOGIN_QUERIES + 10 + RELATIONS_SECTION_QUERIES):
             response = self.client.post(
                 self._get_add_relation_url(self.synset_a),
                 {
@@ -1657,6 +1680,7 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_a
+        # open assignments of the synset, with their users (the lock)
         # fetch synset_b (target)
         # fetch rel_type
         # circular exists()
@@ -1666,7 +1690,7 @@ class EditorViewTest(TestCase):
         # status save
         # history (synset)
         # RELATIONS_SECTION_QUERIES
-        with self.assertNumQueries(LOGIN_QUERIES + 9 + RELATIONS_SECTION_QUERIES):
+        with self.assertNumQueries(LOGIN_QUERIES + 10 + RELATIONS_SECTION_QUERIES):
             response = self.client.post(
                 self._get_add_relation_url(self.synset_a),
                 {
@@ -1686,9 +1710,10 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_a
+        # open assignments of the synset, with their users (the lock)
         # fetch synset_b (target)
         # RELATIONS_SECTION_QUERIES
-        with self.assertNumQueries(LOGIN_QUERIES + 2 + RELATIONS_SECTION_QUERIES):
+        with self.assertNumQueries(LOGIN_QUERIES + 3 + RELATIONS_SECTION_QUERIES):
             response = self.client.post(
                 self._get_add_relation_url(self.synset_a),
                 {
@@ -1704,9 +1729,10 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_a
+        # open assignments of the synset, with their users (the lock)
         # fetch synset_d (target)
         # RELATIONS_SECTION_QUERIES
-        with self.assertNumQueries(LOGIN_QUERIES + 2 + RELATIONS_SECTION_QUERIES):
+        with self.assertNumQueries(LOGIN_QUERIES + 3 + RELATIONS_SECTION_QUERIES):
             response = self.client.post(
                 self._get_add_relation_url(self.synset_a),
                 {
@@ -1722,9 +1748,10 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_a
+        # open assignments of the synset, with their users (the lock)
         # fetch synset_a (target, same pk)
         # RELATIONS_SECTION_QUERIES
-        with self.assertNumQueries(LOGIN_QUERIES + 2 + RELATIONS_SECTION_QUERIES):
+        with self.assertNumQueries(LOGIN_QUERIES + 3 + RELATIONS_SECTION_QUERIES):
             response = self.client.post(
                 self._get_add_relation_url(self.synset_a),
                 {
@@ -1741,11 +1768,12 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset_b
+        # open assignments of the synset, with their users (the lock)
         # fetch synset_c (target)
         # fetch rel_type
         # circular exists() → True
         # RELATIONS_SECTION_QUERIES
-        with self.assertNumQueries(LOGIN_QUERIES + 4 + RELATIONS_SECTION_QUERIES):
+        with self.assertNumQueries(LOGIN_QUERIES + 5 + RELATIONS_SECTION_QUERIES):
             response = self.client.post(
                 self._get_add_relation_url(self.synset_b),
                 {
@@ -1769,13 +1797,14 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # get synset
+        # open assignments of the synset, with their users (the lock)
         # get relation
         # delete relation
         # create historical relation
         # update synset status
         # create historical synset
         # RELATIONS_SECTION_QUERIES
-        with self.assertNumQueries(LOGIN_QUERIES + 6 + RELATIONS_SECTION_QUERIES):
+        with self.assertNumQueries(LOGIN_QUERIES + 7 + RELATIONS_SECTION_QUERIES):
             response = self.client.post(
                 reverse(
                     "editor:delete_relation_htmx",
@@ -1925,6 +1954,7 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset (with wordnet, pos)
+        # open assignments of the synset, with their users (the lock)
         # fetch word (with language, pos)
         # get_or_create sense check (SELECT)
         # SAVEPOINT
@@ -1937,7 +1967,7 @@ class EditorViewTest(TestCase):
         # INSERT synset history
         # fetch senses with words (context)
         # fetch sense examples (context)
-        with self.assertNumQueries(LOGIN_QUERIES + 13):
+        with self.assertNumQueries(LOGIN_QUERIES + 14):
             response = self.client.post(
                 self._get_add_sense_url(self.synset_a),
                 {"word_pk": self.word_1.pk},
@@ -1955,13 +1985,14 @@ class EditorViewTest(TestCase):
     def test_add_sense_htmx_wrong_language(self):
         # Queries:
         # fetch synset (with wordnet, pos)
+        # open assignments of the synset, with their users (the lock)
         # fetch word (with language, pos)
         # fetch senses (context — synset_a has no senses so no examples query)
         other_language = Language.objects.create(iso_code="zul", name="isiZulu")
         other_word = Word.objects.create(
             text="ikhaya", pos=self.pos_noun, language=other_language
         )
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.post(
                 self._get_add_sense_url(self.synset_a),
                 {"word_pk": other_word.pk},
@@ -1975,6 +2006,7 @@ class EditorViewTest(TestCase):
     def test_add_sense_htmx_wrong_pos(self):
         # Queries:
         # fetch synset (with wordnet, pos)
+        # open assignments of the synset, with their users (the lock)
         # fetch word (with language, pos)
         # fetch senses (context — synset_a has no senses so no examples query)
         wrong_pos_word = Word.objects.create(
@@ -1982,7 +2014,7 @@ class EditorViewTest(TestCase):
             pos=self.pos_verb,
             language=self.wordnet.language,
         )
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.post(
                 self._get_add_sense_url(self.synset_a),
                 {"word_pk": wrong_pos_word.pk},
@@ -2002,11 +2034,12 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset (with wordnet, pos)
+        # open assignments of the synset, with their users (the lock)
         # fetch word (with pos)
         # get_or_create sense check (SELECT)
         # fetch senses with words (context)
         # fetch sense examples (context)
-        with self.assertNumQueries(LOGIN_QUERIES + 5):
+        with self.assertNumQueries(LOGIN_QUERIES + 6):
             response = self.client.post(
                 self._get_add_sense_url(self.synset_c),
                 {"word_pk": self.word_1.pk},
@@ -2027,6 +2060,7 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset (with wordnet, pos)
+        # open assignments of the synset, with their users (the lock)
         # get_or_create word check (SELECT)
         # SAVEPOINT
         # INSERT word
@@ -2043,7 +2077,7 @@ class EditorViewTest(TestCase):
         # INSERT synset history
         # fetch senses with words (context)
         # fetch sense examples (context)
-        with self.assertNumQueries(LOGIN_QUERIES + 17):
+        with self.assertNumQueries(LOGIN_QUERIES + 18):
             response = self.client.post(
                 self._get_add_sense_url(self.synset_a),
                 {"word_text": " sweeftuig   vis "},
@@ -2060,7 +2094,7 @@ class EditorViewTest(TestCase):
     def test_add_sense_htmx_new_word_keeps_case_variant_separate(self):
         self._new_word("iSonto")
         # Queries: as in test_add_sense_htmx_new_word
-        with self.assertNumQueries(LOGIN_QUERIES + 17):
+        with self.assertNumQueries(LOGIN_QUERIES + 18):
             self.client.post(
                 self._get_add_sense_url(self.synset_a), {"word_text": "isonto"}
             )
@@ -2070,7 +2104,7 @@ class EditorViewTest(TestCase):
         # E.g. someone else created the word after this user's search
         self.assertFalse(self.synset_a.sense_set.exists())
         # Queries: as in test_add_sense_htmx_success, which also fetches the word first
-        with self.assertNumQueries(LOGIN_QUERIES + 13):
+        with self.assertNumQueries(LOGIN_QUERIES + 14):
             self.client.post(
                 self._get_add_sense_url(self.synset_a),
                 {"word_text": "toets woord"},
@@ -2084,8 +2118,9 @@ class EditorViewTest(TestCase):
                 # Queries:
                 # LOGIN_QUERIES
                 # fetch synset (with wordnet, pos)
+                # open assignments of the synset, with their users (the lock)
                 # fetch senses (context: none, so no examples query)
-                with self.assertNumQueries(LOGIN_QUERIES + 2):
+                with self.assertNumQueries(LOGIN_QUERIES + 3):
                     response = self.client.post(
                         self._get_add_sense_url(self.synset_a),
                         {"word_text": text},
@@ -2102,8 +2137,9 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset (with wordnet, pos)
+        # open assignments of the synset, with their users (the lock)
         # fetch senses (context: none, so no examples query)
-        with self.assertNumQueries(LOGIN_QUERIES + 2):
+        with self.assertNumQueries(LOGIN_QUERIES + 3):
             response = self.client.post(
                 self._get_add_sense_url(synset), {"word_text": "sweeftuig"}
             )
@@ -2114,7 +2150,7 @@ class EditorViewTest(TestCase):
     def test_add_sense_htmx_text_of_longest_allowed_length(self):
         text = "x" * 100
         # Queries: as in test_add_sense_htmx_new_word
-        with self.assertNumQueries(LOGIN_QUERIES + 17):
+        with self.assertNumQueries(LOGIN_QUERIES + 18):
             self.client.post(
                 self._get_add_sense_url(self.synset_a), {"word_text": text}
             )
@@ -2133,6 +2169,7 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset (with pos)
+        # open assignments of the synset, with their users (the lock)
         # fetch sense
         # fetch sense examples (pre-delete PROTECT check)
         # DELETE sense
@@ -2142,7 +2179,7 @@ class EditorViewTest(TestCase):
         # UPDATE synset (status → draft)
         # INSERT synset history
         # fetch senses with words (context)
-        with self.assertNumQueries(LOGIN_QUERIES + 10):
+        with self.assertNumQueries(LOGIN_QUERIES + 11):
             response = self.client.post(
                 self._get_delete_sense_url(self.synset_c, self.sense_2)
             )
@@ -2158,9 +2195,10 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset (with pos)
+        # open assignments of the synset, with their users (the lock)
         # fetch sense
         # fetch senses (context — synset_a has no senses so no examples query)
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.post(
                 self._get_delete_sense_url(self.synset_a, self.sense_1)
             )
@@ -2182,12 +2220,13 @@ class EditorViewTest(TestCase):
     def test_delete_sense_htmx_invalid_sense(self):
         # Queries:
         # fetch synset (with pos)
+        # open assignments of the synset, with their users (the lock)
         # fetch sense (not found → 404)
         invalid_url = reverse(
             "editor:delete_sense_htmx",
             kwargs={"synset_pk": self.synset_b.pk, "sense_pk": 99999},
         )
-        with self.assertNumQueries(LOGIN_QUERIES + 2):
+        with self.assertNumQueries(LOGIN_QUERIES + 3):
             response = self.client.post(invalid_url)
         self.assertEqual(response.status_code, 404)
 
@@ -2222,13 +2261,14 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch sense (with word, synset), scoped to synset
+        # open assignments of the synset, with their users (the lock)
         # INSERT example
         # INSERT example history
         # UPDATE synset (status → draft)
         # INSERT synset history
         # fetch non-empty examples (context)
         # fetch senses with words (heading)
-        with self.assertNumQueries(LOGIN_QUERIES + 7):
+        with self.assertNumQueries(LOGIN_QUERIES + 8):
             response = self.client.post(
                 self._get_add_sense_example_url(self.synset_c),
                 {"sense_pk": self.sense_2.pk, "text": "Nog 'n toets."},
@@ -2257,9 +2297,10 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch sense (with word, synset), scoped to synset
+        # open assignments of the synset, with their users (the lock)
         # fetch non-empty examples (context)
         # fetch senses with words (heading)
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.post(
                 self._get_add_sense_example_url(self.synset_c),
                 {"sense_pk": self.sense_2.pk, "text": "   "},
@@ -2295,13 +2336,14 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch example (with sense, word, synset), scoped to synset
+        # open assignments of the synset, with their users (the lock)
         # UPDATE example
         # INSERT example history
         # UPDATE synset (status → draft)
         # INSERT synset history
         # fetch non-empty examples (context)
         # fetch senses with words (heading)
-        with self.assertNumQueries(LOGIN_QUERIES + 7):
+        with self.assertNumQueries(LOGIN_QUERIES + 8):
             response = self.client.post(
                 self._get_edit_sense_example_url(self.synset_b, self.sense_example),
                 {"text": "Hierdie is 'n beter toets."},
@@ -2324,9 +2366,10 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch example (with sense, word, synset), scoped to synset
+        # open assignments of the synset, with their users (the lock)
         # fetch non-empty examples (context)
         # fetch senses with words (heading)
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.post(
                 self._get_edit_sense_example_url(self.synset_b, self.sense_example),
                 {"text": "Hierdie is 'n toets.  "},
@@ -2344,9 +2387,10 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch example (with sense, word, synset), scoped to synset
+        # open assignments of the synset, with their users (the lock)
         # fetch non-empty examples (context)
         # fetch senses with words (heading)
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.post(
                 self._get_edit_sense_example_url(self.synset_b, self.sense_example),
                 {"text": ""},
@@ -2384,13 +2428,14 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch example (with sense, word, synset), scoped to synset
+        # open assignments of the synset, with their users (the lock)
         # DELETE example
         # INSERT example history
         # UPDATE synset (status → draft)
         # INSERT synset history
         # fetch non-empty examples (context)
         # fetch senses with words (heading)
-        with self.assertNumQueries(LOGIN_QUERIES + 7):
+        with self.assertNumQueries(LOGIN_QUERIES + 8):
             response = self.client.post(
                 self._get_delete_sense_example_url(self.synset_b, self.sense_example)
             )
@@ -2441,7 +2486,7 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 4):
             response = self.client.get(self._get_synset_detail_url(self.synset_e))
         self.assertContains(response, "n Bronvoorbeeld.")
-        (shown_sense,) = response.context["source_synset_senses"]
+        (shown_sense,) = response.context["source_card"]["senses"]
         self.assertEqual(
             [example.text for example in shown_sense.senseexample_set.all()],
             ["'n Bronvoorbeeld."],
@@ -2571,11 +2616,12 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch synset
+        # open assignments of the synset, with their users (the lock)
         # fetch senses
         # fetch non-empty examples
         # fetch words
         # check for relations
-        with self.assertNumQueries(LOGIN_QUERIES + 5):
+        with self.assertNumQueries(LOGIN_QUERIES + 6):
             response = self.client.post(
                 self._get_synset_status_htmx_url(self.synset_b),
                 {"new_status": Synset.Status.COMPLETE},
@@ -2585,6 +2631,68 @@ class EditorViewTest(TestCase):
         )
         self.synset_b.refresh_from_db()
         self.assertEqual(self.synset_b.status, Synset.Status.DRAFT)
+
+    def _assign(self, synset, user, goal=Assignment.Goal.TO_COMPLETE):
+        """Assign the synset to the user, as an open assignment."""
+        return Assignment.objects.create(
+            user=user,
+            assigner=user,
+            goal=goal,
+            target_synset=synset,
+            target_wordnet=synset.wordnet,
+        )
+
+    def test_synset_detail_locked_to_someone_else(self):
+        thandi = User.objects.create_user(
+            username="thandi", first_name="Thandi", last_name="Nkosi"
+        )
+        self._assign(self.synset_a, thandi)
+        # synset_a has no words, so the page has no sense examples to fetch
+        self.assertFalse(self.synset_a.sense_set.exists())
+        # Queries:
+        # LOGIN_QUERIES
+        # SYNSET_DETAIL_QUERIES
+        with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES):
+            response = self.client.get(self._get_synset_detail_url(self.synset_a))
+        self.assertTrue(response.context["readonly"])
+        self.assertContains(
+            response, "This synset is assigned to Thandi Nkosi to complete."
+        )
+        self.assertContains(response, "You can view it, but not edit it.")
+        # The source card hides its link controls, as the other snippets do
+        self.assertNotContains(
+            response,
+            reverse("editor:link_synset_form_htmx", kwargs={"pk": self.synset_a.pk}),
+        )
+
+    def test_synset_detail_locked_to_you(self):
+        self._assign(self.synset_a, self.user)
+        # Queries:
+        # LOGIN_QUERIES
+        # SYNSET_DETAIL_QUERIES
+        with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES):
+            response = self.client.get(self._get_synset_detail_url(self.synset_a))
+        self.assertFalse(response.context["readonly"])
+        self.assertNotContains(response, "This synset is assigned to")
+        self.assertContains(
+            response,
+            reverse("editor:link_synset_form_htmx", kwargs={"pk": self.synset_a.pk}),
+        )
+
+    def test_synset_detail_locked_admin_user_can_edit(self):
+        thandi = User.objects.create_user(username="thandi")
+        self._assign(self.synset_a, thandi, goal=Assignment.Goal.TO_REVIEW)
+        self.user.is_staff = True
+        self.user.save()
+        # Queries:
+        # LOGIN_QUERIES
+        # SYNSET_DETAIL_QUERIES
+        with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES):
+            response = self.client.get(self._get_synset_detail_url(self.synset_a))
+        self.assertFalse(response.context["readonly"])
+        # Without a full name, the username
+        self.assertContains(response, "This synset is assigned to thandi to review.")
+        self.assertContains(response, "As an admin user, you can still edit it.")
 
 
 class WorkListTest(TestCase):
@@ -2637,8 +2745,9 @@ class WorkListTest(TestCase):
         # LOGIN_QUERIES
         # count the open assignments, for the pagination
         # fetch the page of open assignments, with their synsets and wordnets
+        # open assignments of the page's synsets, with their users (the locks)
         # list the wordnets, for the filters
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.get(self.url)
 
         self.assertQuerySetEqual(
@@ -2656,39 +2765,92 @@ class WorkListTest(TestCase):
         source = self._synset("bron", wordnet=self.wordnet_2)
         self._assign(source_synset=source, target_wordnet=self.wordnet)
 
-        # Queries: as in test_lists_only_own_open_work_oldest_first. The row's
-        # source synset and target wordnet come with the assignment, not lazily.
+        # Queries: as in test_lists_only_own_open_work_oldest_first, but without
+        # the locks: there's no synset yet. The row's source synset and target
+        # wordnet come with the assignment, not lazily.
         with self.assertNumQueries(LOGIN_QUERIES + 3):
             response = self.client.get(self.url)
 
         self.assertContains(response, f'href="{source.get_absolute_url()}"')
         self.assertContains(response, "To copy into Toets Wordnet")
-        self.assertContains(response, "The copy hasn’t been created yet.")
+        # The action, named with the source and the wordnet
+        self.assertContains(
+            response, escape(f"Create copy: {source} in Toets Wordnet"), count=1
+        )
 
     def test_next_step(self):
         # One row per case. The rule itself is tested in AssignmentModelTest.
-        self._assign(target_synset=self._synset("konsep"))
-        self._assign(
-            target_synset=self._synset("voltooi", status=Synset.Status.COMPLETE)
-        )
-        self._assign(
-            target_synset=self._synset("na te gaan", status=Synset.Status.COMPLETE),
-            goal=Assignment.Goal.TO_REVIEW,
-        )
-        self._assign(
-            target_synset=self._synset("nagegaan", status=Synset.Status.REVIEWED),
-            goal=Assignment.Goal.TO_REVIEW,
-        )
+        draft = self._synset("konsep")
+        self._assign(target_synset=draft)
+        complete = self._synset("voltooi", status=Synset.Status.COMPLETE)
+        self._assign(target_synset=complete)
+        to_review = self._synset("na te gaan", status=Synset.Status.COMPLETE)
+        self._assign(target_synset=to_review, goal=Assignment.Goal.TO_REVIEW)
+        reviewed = self._synset("nagegaan", status=Synset.Status.REVIEWED)
+        self._assign(target_synset=reviewed, goal=Assignment.Goal.TO_REVIEW)
 
         # Queries: as in test_lists_only_own_open_work_oldest_first. Checking the
         # goal for each row uses the synset fetched with the assignment.
-        with self.assertNumQueries(LOGIN_QUERIES + 3):
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.get(self.url)
 
-        self.assertContains(response, "Set the synset to complete first.", count=1)
-        self.assertContains(response, "The synset is complete.", count=1)
-        self.assertContains(response, "Set the synset to reviewed first.", count=1)
-        self.assertContains(response, "The synset is reviewed.", count=1)
+        # One action per row, found by its label, which names the synset. Until the
+        # goal is reached, the goal's action; once it is, Mark as done.
+        cases = [
+            (draft, "Complete synset", "Mark as done"),
+            (to_review, "Review synset", "Mark as done"),
+            (complete, "Mark as done", "Complete synset"),
+            (reviewed, "Mark as done", "Review synset"),
+        ]
+        for synset, action, not_action in cases:
+            with self.subTest(synset=synset.display_name):
+                self.assertContains(response, escape(f"{action}: {synset}"), count=1)
+                self.assertNotContains(response, escape(f"{not_action}: {synset}"))
+        self.assertNotContains(response, "is still working on it.")
+
+    def test_review_waits_for_completing(self):
+        # Reviews assigned up front, while someone else completes the synset. The
+        # status doesn't matter: the review waits until they mark their work done.
+        synset = self._synset("konsep")
+        thandi = User.objects.create_user(
+            username="thandi", first_name="Thandi", last_name="Nkosi"
+        )
+        self._assign(user=thandi, target_synset=synset)
+        self._assign(target_synset=synset, goal=Assignment.Goal.TO_REVIEW)
+        complete = self._synset("voltooi", status=Synset.Status.COMPLETE)
+        # Without a full name, the username
+        sipho = User.objects.create_user(username="sipho")
+        self._assign(user=sipho, target_synset=complete)
+        self._assign(target_synset=complete, goal=Assignment.Goal.TO_REVIEW)
+        # Another review, of a synset nobody is completing: it's this user's turn
+        not_waiting = self._synset("na te gaan", status=Synset.Status.COMPLETE)
+        self._assign(target_synset=not_waiting, goal=Assignment.Goal.TO_REVIEW)
+
+        # Queries: as in test_lists_only_own_open_work_oldest_first. Who a review
+        # waits for comes from the locks, fetched for the whole page at once.
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
+            response = self.client.get(self.url)
+
+        self.assertContains(response, "Thandi Nkosi is still working on it.", count=1)
+        self.assertContains(response, "sipho is still working on it.", count=1)
+        # Nothing to do on a waiting review: only the review that isn't waiting
+        # offers its action
+        self.assertNotContains(response, escape(f"Review synset: {synset}"))
+        self.assertNotContains(response, escape(f"Review synset: {complete}"))
+        self.assertContains(response, escape(f"Review synset: {not_waiting}"), count=1)
+
+    def test_review_stops_waiting_once_completing_is_done(self):
+        synset = self._synset("voltooi", status=Synset.Status.COMPLETE)
+        completer = User.objects.create_user(username="completer")
+        self._assign(user=completer, target_synset=synset, done_at=timezone.now())
+        self._assign(target_synset=synset, goal=Assignment.Goal.TO_REVIEW)
+
+        # Queries: as in test_lists_only_own_open_work_oldest_first
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
+            response = self.client.get(self.url)
+
+        self.assertNotContains(response, "is still working on it.")
+        self.assertContains(response, escape(f"Review synset: {synset}"), count=1)
 
     def test_done_tab_lists_done_work_most_recent_first(self):
         earlier = self._assign(target_synset=self._synset("vroeër klaar"))
@@ -2732,7 +2894,7 @@ class WorkListTest(TestCase):
         # LOGIN_QUERIES
         # fetch the ticked wordnet, to check it's a choice
         # then as in test_lists_only_own_open_work_oldest_first
-        with self.assertNumQueries(LOGIN_QUERIES + 4):
+        with self.assertNumQueries(LOGIN_QUERIES + 5):
             response = self.client.get(self.url, {**filters, "page": "1"})
 
         self.assertQuerySetEqual(
@@ -3037,3 +3199,268 @@ class AssignmentAdminTest(TestCase):
             with self.subTest(done=value):
                 response = self.client.get(url, {"done": value})
                 self.assertQuerySetEqual(response.context["cl"].queryset, expected)
+
+
+class LockTest(TestCase):
+    """The lock rule: whose turn it is on a synset, and who may edit it."""
+
+    def setUp(self):
+        self.completer = User.objects.create_user(username="completer")
+        self.reviewer = User.objects.create_user(username="reviewer")
+        language = Language.objects.create(iso_code="zul", name="isiZulu")
+        pos = PartOfSpeech.objects.create(name="noun")
+        self.wordnet = Wordnet.objects.create(name="isiZulu", language=language)
+        self.synset = Synset.objects.create(
+            definition="A test synset", wordnet=self.wordnet, pos=pos
+        )
+
+    def _assign(self, user, goal, done=False):
+        return Assignment.objects.create(
+            user=user,
+            assigner=user,
+            goal=goal,
+            target_synset=self.synset,
+            target_wordnet=self.wordnet,
+            done_at=timezone.now() if done else None,
+        )
+
+    def test_not_assigned(self):
+        # Queries:
+        # open assignments of the synset, with their users
+        with self.assertNumQueries(1):
+            self.assertIsNone(_lock(self.synset))
+
+    def test_completer_goes_first(self):
+        to_complete = self._assign(self.completer, Assignment.Goal.TO_COMPLETE)
+        self._assign(self.reviewer, Assignment.Goal.TO_REVIEW)
+        # Queries:
+        # open assignments of the synset, with their users
+        with self.assertNumQueries(1):
+            lock = _lock(self.synset)
+            # The user came with the assignment
+            self.assertEqual(lock.user, self.completer)
+        self.assertEqual(lock, to_complete)
+
+    def test_review_once_completing_is_done(self):
+        self._assign(self.completer, Assignment.Goal.TO_COMPLETE, done=True)
+        to_review = self._assign(self.reviewer, Assignment.Goal.TO_REVIEW)
+        self.assertEqual(_lock(self.synset), to_review)
+
+    def test_done_work_doesnt_lock(self):
+        self._assign(self.completer, Assignment.Goal.TO_COMPLETE, done=True)
+        self._assign(self.reviewer, Assignment.Goal.TO_REVIEW, done=True)
+        self.assertIsNone(_lock(self.synset))
+
+    def test_can_edit(self):
+        lock = self._assign(self.completer, Assignment.Goal.TO_COMPLETE)
+        admin_user = User.objects.create_user(username="admin", is_staff=True)
+        cases = [
+            (self.completer, None, True),
+            (self.completer, lock, True),
+            (self.reviewer, lock, False),
+            (admin_user, lock, True),
+        ]
+        for user, lock_, expected in cases:
+            with self.subTest(user=user.username, locked=lock_ is not None):
+                self.assertIs(_can_edit(user, lock_), expected)
+
+
+class LockedSynsetViewsTest(TestCase):
+    """Every view that changes a synset refuses a synset locked to someone else."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="testuser")
+        self.client.force_login(self.user)
+        self.holder = User.objects.create_user(username="holder")
+
+        language = Language.objects.create(iso_code="zul", name="isiZulu")
+        self.pos = PartOfSpeech.objects.create(name="noun")
+        self.wordnet = Wordnet.objects.create(name="isiZulu", language=language)
+        source_language = Language.objects.create(iso_code="eng", name="English")
+        self.source_wordnet = Wordnet.objects.create(
+            name="Princeton", language=source_language
+        )
+        self.enterContext(self.settings(SOURCE_WORDNET_ID=self.source_wordnet.pk))
+        self.source_synset = Synset.objects.create(
+            wordnet=self.source_wordnet, pos=self.pos
+        )
+
+        self.synset = Synset.objects.create(
+            definition="A locked synset",
+            wordnet=self.wordnet,
+            pos=self.pos,
+            status=Synset.Status.COMPLETE,
+        )
+        self.word = Word.objects.create(text="inja", pos=self.pos, language=language)
+        self.sense = Sense.objects.create(word=self.word, synset=self.synset)
+        self.sense_example = SenseExample.objects.create(
+            text="Inja iyakhonkotha.", sense=self.sense
+        )
+        self.synset_example = SynsetExample.objects.create(
+            text="An example", synset=self.synset
+        )
+        self.other_synset = Synset.objects.create(wordnet=self.wordnet, pos=self.pos)
+        self.relation_type = RelationType.objects.create(name="hyper", allowed=True)
+        self.relation = Relation.objects.create(
+            synset_from=self.synset,
+            synset_to=self.other_synset,
+            type=self.relation_type,
+        )
+        Assignment.objects.create(
+            user=self.holder,
+            assigner=self.holder,
+            goal=Assignment.Goal.TO_COMPLETE,
+            target_synset=self.synset,
+            target_wordnet=self.wordnet,
+        )
+
+    def _post_refused(self, url_name, data=None, **kwargs):
+        """Post to the view, and check that it refuses before changing anything."""
+        # Queries:
+        # LOGIN_QUERIES
+        # fetch the synset (or the sense or example, with its synset)
+        # open assignments of the synset, with their users (the lock)
+        with self.assertNumQueries(LOGIN_QUERIES + 2):
+            response = self.client.post(reverse(url_name, kwargs=kwargs), data or {})
+        self.assertEqual(response.status_code, 403)
+
+    def _assert_synset_unchanged(self):
+        """The synset still has its definition, status and source link."""
+        self.synset.refresh_from_db()
+        self.assertEqual(self.synset.definition, "A locked synset")
+        self.assertEqual(self.synset.status, Synset.Status.COMPLETE)
+        self.assertIsNone(self.synset.copied_from)
+
+    def test_status(self):
+        self._post_refused(
+            "editor:synset_status_htmx",
+            {"new_status": Synset.Status.DRAFT},
+            pk=self.synset.pk,
+        )
+        self._assert_synset_unchanged()
+
+    def test_definition(self):
+        self._post_refused(
+            "editor:synset_definition",
+            {"definition": "Changed"},
+            pk=self.synset.pk,
+        )
+        self._assert_synset_unchanged()
+
+    def test_delete_synset(self):
+        # Its words are linked, but this view doesn't check for them: the page does
+        self._post_refused("editor:delete_synset", pk=self.synset.pk)
+        self.assertTrue(Synset.objects.filter(pk=self.synset.pk).exists())
+
+    def test_delete_synset_example(self):
+        self._post_refused(
+            "editor:delete_synset_example_htmx",
+            synset_pk=self.synset.pk,
+            pk=self.synset_example.pk,
+        )
+        self.assertTrue(
+            SynsetExample.objects.filter(pk=self.synset_example.pk).exists()
+        )
+
+    def test_add_sense(self):
+        self._post_refused(
+            "editor:add_sense_htmx", {"word_text": "umbodlwana"}, pk=self.synset.pk
+        )
+        self.assertQuerySetEqual(
+            self.synset.sense_set.all(), [self.sense], ordered=False
+        )
+        self.assertFalse(Word.objects.filter(text="umbodlwana").exists())
+        self._assert_synset_unchanged()
+
+    def test_delete_sense(self):
+        self._post_refused(
+            "editor:delete_sense_htmx",
+            synset_pk=self.synset.pk,
+            sense_pk=self.sense.pk,
+        )
+        self.assertTrue(Sense.objects.filter(pk=self.sense.pk).exists())
+        self._assert_synset_unchanged()
+
+    def test_add_sense_example(self):
+        self._post_refused(
+            "editor:add_sense_example_htmx",
+            {"sense_pk": self.sense.pk, "text": "Inja iyagijima."},
+            synset_pk=self.synset.pk,
+        )
+        self.assertQuerySetEqual(
+            self.sense.senseexample_set.all(), [self.sense_example], ordered=False
+        )
+        self._assert_synset_unchanged()
+
+    def test_edit_sense_example(self):
+        self._post_refused(
+            "editor:edit_sense_example_htmx",
+            {"text": "Changed"},
+            synset_pk=self.synset.pk,
+            example_pk=self.sense_example.pk,
+        )
+        self.sense_example.refresh_from_db()
+        self.assertEqual(self.sense_example.text, "Inja iyakhonkotha.")
+        self._assert_synset_unchanged()
+
+    def test_delete_sense_example(self):
+        self._post_refused(
+            "editor:delete_sense_example_htmx",
+            synset_pk=self.synset.pk,
+            example_pk=self.sense_example.pk,
+        )
+        self.assertTrue(SenseExample.objects.filter(pk=self.sense_example.pk).exists())
+        self._assert_synset_unchanged()
+
+    def test_add_relation(self):
+        self._post_refused(
+            "editor:add_relation_htmx",
+            {
+                "type": self.relation_type.pk,
+                "direction": "incoming",
+                "target_pk": self.other_synset.pk,
+            },
+            pk=self.synset.pk,
+        )
+        self.assertQuerySetEqual(Relation.objects.all(), [self.relation])
+        self._assert_synset_unchanged()
+
+    def test_delete_relation(self):
+        self._post_refused(
+            "editor:delete_relation_htmx",
+            synset_pk=self.synset.pk,
+            rel_pk=self.relation.pk,
+        )
+        self.assertTrue(Relation.objects.filter(pk=self.relation.pk).exists())
+        self._assert_synset_unchanged()
+
+    def test_link_source_synset(self):
+        self.assertIsNone(self.synset.copied_from)
+        self._post_refused(
+            "editor:link_synset_htmx",
+            {"target_pk": self.source_synset.pk},
+            pk=self.synset.pk,
+        )
+        self._assert_synset_unchanged()
+
+    def test_holder_can_edit(self):
+        # The same request as test_definition, by the user who has the synset
+        self.client.force_login(self.holder)
+        # Queries:
+        # LOGIN_QUERIES
+        # fetch the synset (with related objects)
+        # open assignments of the synset, with their users (the lock)
+        # update the synset
+        # insert history record
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
+            response = self.client.post(
+                reverse("editor:synset_definition", kwargs={"pk": self.synset.pk}),
+                {"definition": "Changed"},
+            )
+        self.assertRedirects(
+            response,
+            reverse("editor:synset_detail", kwargs={"pk": self.synset.pk}),
+            fetch_redirect_response=False,
+        )
+        self.synset.refresh_from_db()
+        self.assertEqual(self.synset.definition, "Changed")

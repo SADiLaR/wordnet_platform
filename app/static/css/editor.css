@@ -28,6 +28,9 @@
   --draft-color: 209, 96, 32;
   --complete-color: 35, 82, 69;
   --reviewed-color: 26, 47, 105;
+
+  /* Fits "Complete synset", with some extra room */
+  --next-step-action-width: 9rem;
 }
 
 /* ── Code ── */
@@ -46,6 +49,17 @@ code {
   --bs-btn-hover-bg: var(--primary-light);
   --bs-btn-hover-border-color: var(--primary-light);
   --bs-btn-active-bg: var(--primary);
+}
+
+/* Navy outline, filled navy on hover and when pressed. Bootstrap sets its outline
+   button colours as fixed values, so they don't follow --bs-primary. */
+.btn-outline-primary {
+  --bs-btn-color: var(--primary);
+  --bs-btn-border-color: var(--primary);
+  --bs-btn-hover-bg: var(--primary);
+  --bs-btn-hover-border-color: var(--primary);
+  --bs-btn-active-bg: var(--primary);
+  --bs-btn-active-border-color: var(--primary);
 }
 
 /* Bootstrap's info button, in the brand's lighter blue (see --bs-info). Bootstrap
@@ -222,4 +236,11 @@ code {
   font-size: inherit;
   font-weight: inherit;
   margin-bottom: 0;
+}
+
+/* ── Work list ── */
+/* The Next step buttons share a minimum width, so the column reads as one stack.
+   A minimum, not a width, so a longer translation still fits. */
+.next-step-action {
+  min-width: var(--next-step-action-width);
 }

@@ -16,7 +16,10 @@
       <div><span class="text-body-tertiary">{% trans "Princeton ID" %} </span><code>{{ synset.princeton_id }}</code></div>
     {% endif %}
   </div>
-  {# Synsets in the source wordnet aren't worked on here, so they have no status to set #}
+  {% if lock and lock.user_id != request.user.pk %}
+    {% include "editor/snippets/_lock_notice.html" %}
+  {% endif %}
+  {# Read-only synsets (in the source wordnet, or locked to someone else) get no status control #}
   {% if not readonly %}
     {% include "editor/snippets/_status_control.html" %}
   {% endif %}
@@ -43,10 +46,10 @@
     {% endif %}
   </div>
   <div class="col-md-6">
-    {% if in_source_wordnet %}
-      {% include "editor/snippets/_copied_synsets.html" %}
+    {% if copies_card %}
+      {% include "editor/snippets/_copied_synsets.html" with card=copies_card %}
     {% else %}
-      {% include "editor/snippets/_source_synset.html" %}
+      {% include "editor/snippets/_source_synset.html" with card=source_card %}
     {% endif %}
   </div>
 

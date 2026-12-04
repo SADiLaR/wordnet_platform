@@ -1,0 +1,23 @@
+{% load i18n %}
+{% comment %}
+Who has the synset, for everyone but that person. `lock` is the open assignment
+whose turn it is (from `_lock()` in views.py).
+{% endcomment %}
+{% with name=lock.user.get_full_name|default:lock.user.username %}
+  <div class="alert alert-secondary py-2 small">
+    {% if lock.goal == lock.Goal.TO_REVIEW %}
+      {% blocktrans trimmed %}
+        This synset is assigned to {{ name }} to review.
+      {% endblocktrans %}
+    {% else %}
+      {% blocktrans trimmed %}
+        This synset is assigned to {{ name }} to complete.
+      {% endblocktrans %}
+    {% endif %}
+    {% if readonly %}
+      {% trans "You can view it, but not edit it." %}
+    {% else %}
+      {% trans "As an admin user, you can still edit it." %}
+    {% endif %}
+  </div>
+{% endwith %}

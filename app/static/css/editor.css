@@ -226,6 +226,22 @@ code {
   display: block;
 }
 
+/* Highlight repeated request failures. */
+@keyframes request-error-repeat {
+  from { box-shadow: 0 0 0 0.15rem rgba(var(--bs-danger-rgb), 0.2); }
+  to { box-shadow: 0 0 0 0 rgba(var(--bs-danger-rgb), 0); }
+}
+
+.request-error-repeat {
+  animation: request-error-repeat 350ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .request-error-repeat {
+    animation: none;
+  }
+}
+
 /* Shared error content stays compact inside the request alert only. */
 #request-error h1 {
   font-size: 1rem;

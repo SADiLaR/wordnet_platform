@@ -123,6 +123,12 @@ code {
   color: rgb(var(--status-color));
 }
 
+/* A badge in a sentence: its text centred on the sentence's text. A badge's own
+   text sits on the sentence's baseline, and its smaller letters then look low. */
+.badge-in-text {
+  vertical-align: 0.1em;
+}
+
 /* ── Synset status button group ── */
 .btn-status {
   font-size: 0.75rem;

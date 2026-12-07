@@ -120,20 +120,22 @@ class Assignment(models.Model):
             ).values_list("target_synset_id", flat=True)
         )
 
-    def goal_reached(self):
-        """Whether the synset's status has reached the goal, so the work can be done.
+    def goal_status(self):
+        """The status the synset needs before the work can be marked done."""
+        if self.goal == self.Goal.TO_REVIEW:
+            return Synset.Status.REVIEWED
+        return Synset.Status.COMPLETE
 
-        A reviewed synset is complete too. A copy that hasn't been created yet
+    def goal_reached(self):
+        """Whether the synset has the goal's status, so the work can be done.
+
+        Only that status: a synset someone was to complete, but that is set to
+        reviewed, hasn't been through a review. A copy that hasn't been created yet
         has reached no goal.
         """
         if self.target_synset is None:
             return False
-        if self.goal == self.Goal.TO_REVIEW:
-            return self.target_synset.status == Synset.Status.REVIEWED
-        return self.target_synset.status in (
-            Synset.Status.COMPLETE,
-            Synset.Status.REVIEWED,
-        )
+        return self.target_synset.status == self.goal_status()
 
     def clean(self):
         super().clean()

@@ -12,7 +12,7 @@ from django.test import SimpleTestCase, TestCase
 from django.test.html import parse_html
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.html import escape
+from django.utils.html import escape, strip_tags
 
 from editor.filters import SynsetFilter
 from editor.models import Assignment
@@ -20,6 +20,7 @@ from editor.templatetags.editor import highlight
 from editor.views import (
     _can_edit,
     _copied_synsets,
+    _goal_not_reached_message,
     _guess_source_synset,
     _lock,
     _normalise_word_text,
@@ -3039,6 +3040,165 @@ class WorkListTest(TestCase):
         )
 
 
+class MarkAssignmentDoneTest(TestCase):
+    """Mark as done, as the Work list sends it."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="testuser")
+        self.client.force_login(self.user)
+        self.other_user = User.objects.create_user(
+            username="thandi", first_name="Thandi", last_name="Nkosi"
+        )
+        language = Language.objects.create(iso_code="afr", name="Afrikaans")
+        self.wordnet = Wordnet.objects.create(name="Toets Wordnet", language=language)
+        self.synset = Synset.objects.create(
+            display_name="voltooi",
+            definition="'n Toets synset",
+            wordnet=self.wordnet,
+            pos=PartOfSpeech.objects.create(name="noun"),
+            status=Synset.Status.COMPLETE,
+        )
+        # The Work list's own URL, as the form sends it: back to the same tab,
+        # page and filters
+        self.next = reverse("editor:work_list") + "?goal=complete&page=2"
+
+    def _assign(self, user=None, **kwargs):
+        return Assignment.objects.create(
+            user=user or self.user,
+            assigner=self.user,
+            target_synset=self.synset,
+            target_wordnet=self.wordnet,
+            **kwargs,
+        )
+
+    def _post(self, assignment, next_url=None):
+        return self.client.post(
+            reverse("editor:mark_assignment_done", kwargs={"pk": assignment.pk}),
+            {"next": next_url or self.next},
+        )
+
+    def _messages(self, response):
+        return [str(message) for message in get_messages(response.wsgi_request)]
+
+    def test_mark_as_done(self):
+        assignment = self._assign()
+        self.assertIsNone(assignment.done_at)
+
+        # Queries:
+        # LOGIN_QUERIES
+        # fetch the assignment, with its synset
+        # open assignments of the synset, with their users (the lock)
+        # update the assignment
+        # insert history record
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
+            response = self._post(assignment)
+
+        self.assertRedirects(response, self.next, fetch_redirect_response=False)
+        assignment.refresh_from_db()
+        self.assertIsNotNone(assignment.done_at)
+        self.assertEqual(
+            self._messages(response),
+            [f"Assignment marked as done. “{self.synset}” has moved to your Done tab."],
+        )
+
+    def _check_refused_until_goal_reached(self, goal, goal_status):
+        # E.g. a page left open while the synset was edited, which set it to draft
+        Synset.objects.filter(pk=self.synset.pk).update(status=Synset.Status.DRAFT)
+        self.synset.refresh_from_db()
+        self.assertEqual(self.synset.status, Synset.Status.DRAFT)
+        assignment = self._assign(goal=goal)
+
+        # Queries:
+        # LOGIN_QUERIES
+        # fetch the assignment, with its synset
+        with self.assertNumQueries(LOGIN_QUERIES + 1):
+            response = self._post(assignment)
+
+        assignment.refresh_from_db()
+        self.assertIsNone(assignment.done_at)
+        # The text only: the statuses are badges, whose look may change. The
+        # message is HTML, so the synset's name in it is escaped
+        [message] = self._messages(response)
+        self.assertEqual(
+            strip_tags(message),
+            f"Assignment not marked as done. The synset {escape(self.synset)} is Draft. "
+            f"Set it to {goal_status} before marking the assignment as done.",
+        )
+
+    def test_refused_until_complete(self):
+        self._check_refused_until_goal_reached(Assignment.Goal.TO_COMPLETE, "Complete")
+
+    def test_refused_until_reviewed(self):
+        self._check_refused_until_goal_reached(Assignment.Goal.TO_REVIEW, "Reviewed")
+
+    def test_goal_not_reached_message_escapes_synset(self):
+        # The message is marked safe, for its badges, so what users typed in the
+        # synset must be escaped in it
+        self.synset.definition = '<script>alert("XSS")</script>'
+        assignment = self._assign()
+
+        message = _goal_not_reached_message(assignment)
+
+        self.assertIn("&lt;script&gt;alert(&quot;XSS&quot;)&lt;/script&gt;", message)
+        self.assertNotIn("<script>", message)
+
+    def test_refused_while_review_waits(self):
+        # The synset is reviewed, but the completer hasn't marked their work done
+        Synset.objects.filter(pk=self.synset.pk).update(status=Synset.Status.REVIEWED)
+        self.synset.refresh_from_db()
+        self.assertEqual(self.synset.status, Synset.Status.REVIEWED)
+        self._assign(user=self.other_user)
+        review = self._assign(goal=Assignment.Goal.TO_REVIEW)
+
+        # Queries:
+        # LOGIN_QUERIES
+        # fetch the assignment, with its synset
+        # open assignments of the synset, with their users (the lock)
+        with self.assertNumQueries(LOGIN_QUERIES + 2):
+            response = self._post(review)
+
+        review.refresh_from_db()
+        self.assertIsNone(review.done_at)
+        self.assertEqual(
+            self._messages(response),
+            [
+                (
+                    "Assignment not marked as done. "
+                    f"Thandi Nkosi is still working on “{self.synset}”."
+                )
+            ],
+        )
+
+    def test_refused_when_not_own_open_assignment(self):
+        # Someone else's, or reassigned since the page was loaded
+        assignment = self._assign(user=self.other_user)
+
+        # Queries:
+        # LOGIN_QUERIES
+        # fetch the assignment (not found)
+        with self.assertNumQueries(LOGIN_QUERIES + 1):
+            response = self._post(assignment)
+
+        self.assertRedirects(response, self.next, fetch_redirect_response=False)
+        assignment.refresh_from_db()
+        self.assertIsNone(assignment.done_at)
+        self.assertEqual(
+            self._messages(response),
+            ["Assignment not marked as done. It’s no longer open on your Work list."],
+        )
+
+    def test_next_on_another_site_goes_to_work_list(self):
+        assignment = self._assign()
+
+        # Queries: as in test_mark_as_done
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
+            response = self._post(assignment, "https://example.com/")
+
+        self.assertRedirects(
+            response, reverse("editor:work_list"), fetch_redirect_response=False
+        )
+
+
 class AssignmentModelTest(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="testuser")
@@ -3073,7 +3233,8 @@ class AssignmentModelTest(TestCase):
             (Synset.Status.STUB, False, False),
             (Synset.Status.DRAFT, False, False),
             (Synset.Status.COMPLETE, True, False),
-            (Synset.Status.REVIEWED, True, True),
+            # Set to reviewed without a review: not what "to complete" asked for
+            (Synset.Status.REVIEWED, False, True),
         ]
         for status, complete_reached, review_reached in cases:
             with self.subTest(status=status):

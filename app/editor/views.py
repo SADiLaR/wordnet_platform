@@ -12,7 +12,10 @@ from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseNotAll
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
-from django.utils.http import urlencode
+from django.utils import timezone
+from django.utils.html import format_html
+from django.utils.http import url_has_allowed_host_and_scheme, urlencode
+from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _
 from django.views.decorators.http import (
     require_GET,
@@ -234,6 +237,11 @@ def _synset_examples(synset):
 WORK_LIST_PAGE_SIZE = 20
 
 
+def _display_name(user):
+    """The user's full name, or else their username."""
+    return user.get_full_name() or user.username
+
+
 def _with_query(path, params):
     """The path with the parameters as its query string, if there are any."""
     return f"{path}?{params.urlencode()}" if params else path
@@ -327,6 +335,108 @@ def work_list(request):
         "done_url": _with_query(request.path, done_params),
     }
     return render(request, "editor/work_list.html", context)
+
+
+def _redirect_back(request):
+    """Redirect to the page the form was on (`next`), or else the Work list."""
+    url = request.POST.get("next")
+    # Only a page on this site, so the link can't send the user elsewhere
+    if not url_has_allowed_host_and_scheme(
+        url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        url = reverse("editor:work_list")
+    return redirect(url)
+
+
+def _goal_not_reached_message(assignment):
+    """Say which status the synset has, and which it needs before it can be done.
+
+    The statuses are badges, as in the Work list's rows.
+    """
+    synset = assignment.target_synset
+    goal_status = assignment.goal_status()
+    badge = "editor/snippets/_status_badge.html"
+    # Centres the badges' text on the sentence's
+    badge_class = "badge-in-text"
+    # The values are escaped (format_html, templates); the text is the translation's
+    return mark_safe(
+        _(
+            "Assignment not marked as done. The synset %(synset)s is %(status)s. "
+            "Set it to %(goal_status)s before marking the assignment as done."
+        )
+        % {
+            "synset": format_html("<q>{}</q>", synset),
+            "status": render_to_string(
+                badge, {"synset": synset, "badge_class": badge_class}
+            ).strip(),
+            "goal_status": render_to_string(
+                badge, {"badge_status": goal_status, "badge_class": badge_class}
+            ).strip(),
+        }
+    )
+
+
+@require_POST
+def mark_assignment_done(request, pk):
+    """Mark one of the user's open assignments as done.
+
+    The synset is then no longer locked to the user. If a review of it was assigned
+    up front, the reviewer can now start.
+
+    Refused, with a message that says why, in three cases:
+    - the assignment isn't one of the user's open assignments (any more);
+    - the synset's status hasn't reached the assignment's goal yet;
+    - the assignment is a review, and someone else hasn't marked their assignment to
+      complete the synset as done yet.
+    The Work list shows Mark as done only when none applies, so a refusal means the
+    user's page was out of date.
+    """
+    assignment = (
+        Assignment.objects.select_related("target_synset")
+        .filter(
+            pk=pk,
+            user=request.user,
+            done_at__isnull=True,
+            # A copy not created yet has no synset to reach the goal. The Work list
+            # shows Create copy for it instead, so only a hand-made request gets here
+            target_synset__isnull=False,
+        )
+        .first()
+    )
+    if assignment is None:
+        # Already done (e.g. in another tab), reassigned or deleted in the admin, or
+        # someone else's. The same message for all, so it tells nobody about other
+        # people's assignments
+        messages.warning(
+            request,
+            _("Assignment not marked as done. It’s no longer open on your Work list."),
+        )
+        return _redirect_back(request)
+    synset = assignment.target_synset
+    if not assignment.goal_reached():
+        messages.warning(request, _goal_not_reached_message(assignment))
+        return _redirect_back(request)
+    lock = _lock(synset)
+    if lock != assignment:
+        # `assignment` is a review, and `lock` is someone else's assignment to
+        # complete the synset, which they haven't marked as done yet. `lock` is
+        # never None here: `assignment` is itself open, so `_lock()` finds one.
+        messages.warning(
+            request,
+            _(
+                "Assignment not marked as done. %(name)s is still working on “%(synset)s”."
+            )
+            % {"name": _display_name(lock.user), "synset": synset},
+        )
+        return _redirect_back(request)
+    assignment.done_at = timezone.now()
+    assignment.save(update_fields=["done_at"])
+    messages.success(
+        request,
+        _("Assignment marked as done. “%(synset)s” has moved to your Done tab.")
+        % {"synset": synset},
+    )
+    return _redirect_back(request)
 
 
 @require_http_methods(["GET", "POST"])

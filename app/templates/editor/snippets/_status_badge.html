@@ -1,2 +1,9 @@
-{# A synset's status, as a badge in the status's colour #}
-<span class="badge badge-status status-{{ synset.status }}">{{ synset.get_status_display }}</span>
+{% comment %}
+A synset's status, as a badge in the status's colour. Or, given `badge_status` (a
+`Synset.Status`), that status instead, e.g. the one a synset still has to reach.
+`firstof`, unlike the `default` filter, accepts that one of the two is missing.
+`badge_class` adds classes, e.g. to align the badge in a line of text.
+{% endcomment %}
+{% firstof badge_status synset.status as status %}
+{% firstof badge_status.label synset.get_status_display as label %}
+<span class="badge badge-status status-{{ status }} {{ badge_class }}">{{ label }}</span>

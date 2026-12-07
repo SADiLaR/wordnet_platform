@@ -217,6 +217,20 @@ code {
   font-family: var(--bs-body-font-family);
 }
 
+/* ── Synset search results dropdown ── */
+.search-results {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+/* Set apart from the results, so it's clear where they end. */
+.search-results-footer {
+  position: sticky;
+  bottom: 0;
+  background-color: var(--bs-info-bg-subtle);
+  border-top: 2px solid var(--bs-info);
+}
+
 /* ── Inline editable forms ── */
 .inline-actions {
   display: none;

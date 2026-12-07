@@ -40,6 +40,13 @@
       </span>
     </li>
     {% endif %}
+    {% if has_more %}
+    <li class="search-results-footer">
+      <span class="dropdown-item-text small text-wrap">
+        {% trans "More words match. Type more to narrow the search." %}
+      </span>
+    </li>
+    {% endif %}
   </ul>
 {% elif error %}
   <p class="text-secondary small mt-2 mb-0">{{ error }}</p>

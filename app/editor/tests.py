@@ -657,7 +657,7 @@ class EditorViewTest(TestCase):
         self.sense_3 = Sense.objects.create(word=self.word_1, synset=self.synset_a)
         synset_filter = SynsetFilter(data=data)
         qs = synset_filter.qs
-        self.assertEqual(qs.count(), 4)
+        self.assertEqual(qs.count(), 3)
         self.assertEqual(qs[0], self.synset_a)
         self.assertEqual(qs[1], self.synset_b)
         self.assertEqual(qs[2], self.synset_c)
@@ -1762,8 +1762,8 @@ class EditorViewTest(TestCase):
     def test_search_synset(self):
         # Queries:
         # LOGIN_QUERIES
-        # fetch synset
-        # search query
+        # fetch wordnet
+        # all matching synsets
         with self.assertNumQueries(LOGIN_QUERIES + 2):
             response = self.client.get(
                 self._get_search_synset_url(self.synset_a.wordnet_id),

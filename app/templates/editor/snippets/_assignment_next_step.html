@@ -11,6 +11,7 @@ What an open assignment needs next: at most one button, only for something to do
   list's view. The review waits for them to mark their work done, whatever the
   synset's status, so the text doesn't mention the status.
 To see the synset otherwise, the synset's name in the row is a link.
+Mark as done submits the work list's `work-list-actions` form, to its own URL.
 The buttons share a minimum width (`next-step-action`), so the column reads as one
 stack. The aria-labels are the button's visible text, then a colon and the synset:
 a column of identical buttons means nothing out of context, and voice control users
@@ -39,14 +40,13 @@ can say what they see.
       {% endblocktrans %}
     {% endwith %}
   {% elif assignment.goal_reached %}
-    {% comment %}
-      Not wired up yet: it does nothing when clicked. It is to become a form that
-      marks the assignment done.
-    {% endcomment %}
+    {% url "editor:mark_assignment_done" assignment.pk as url %}
     {% blocktrans asvar label trimmed %}Mark as done: {{ synset }}{% endblocktrans %}
     {# "The work has been done", unlike the filled "do the work" buttons #}
     <button
-        type="button"
+        type="submit"
+        form="work-list-actions"
+        formaction="{{ url }}"
         class="btn btn-sm btn-outline-primary next-step-action"
         aria-label="{{ label }}"
     >✓ {% trans "Mark as done" %}</button>

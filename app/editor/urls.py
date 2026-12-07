@@ -8,6 +8,11 @@ urlpatterns = [
     path("", views.front_page, name="front_page"),
     path("about/", views.about, name="about"),
     path("work/", views.work_list, name="work_list"),
+    path(
+        "work/<int:pk>/done/",
+        views.mark_assignment_done,
+        name="mark_assignment_done",
+    ),
     path("synsets/", views.browse_synsets, name="browse_synsets"),
     path(
         "synsets/new/",

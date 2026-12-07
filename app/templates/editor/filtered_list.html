@@ -9,6 +9,9 @@ Blocks:
 - header: the page's heading, and anything else above the form
 - results: the list, and whatever goes with it
 - filters: the filter groups, as `_search_filter.html` includes
+- after_form: anything after the filters' form, e.g. another form for buttons in the
+  list. A form can't be inside another one, so such a button names its form in its
+  `form` attribute instead
 {% endcomment %}
 
 {% block content %}
@@ -52,4 +55,5 @@ Blocks:
   </div>
 </form>
 {% endspaceless %}
+{% block after_form %}{% endblock %}
 {% endblock %}

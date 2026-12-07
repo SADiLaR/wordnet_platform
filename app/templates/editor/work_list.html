@@ -118,6 +118,25 @@
   {% endif %}
 {% endblock %}
 
+{% block after_form %}
+  {% comment %}
+    The form that the Mark as done buttons submit, each to its own URL
+    (`formaction`). It's outside the filters' form, since a form can't be inside
+    another one. `next` brings the user back to this tab, page and filters.
+  {% endcomment %}
+  <form
+      id="work-list-actions"
+      method="post"
+  >
+    {% csrf_token %}
+    <input
+        type="hidden"
+        name="next"
+        value="{{ request.get_full_path }}"
+    >
+  </form>
+{% endblock %}
+
 {% block filters %}
   {% with form=filter.form %}
     {% include "editor/browse/_search_filter.html" with field=form.wordnet summary=_("Filter by wordnet") %}

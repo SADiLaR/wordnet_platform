@@ -39,6 +39,7 @@ CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
 # Application definition
 
 INSTALLED_APPS = [
+    "django_admin_action_forms",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",

@@ -1,12 +1,22 @@
 from django import forms
 from django.contrib import admin
+from django.contrib.auth.models import User
 from django.http import HttpResponseRedirect
 from django.shortcuts import reverse
+from django.utils import timezone
 from django.utils.http import urlencode
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
+from django_admin_action_forms import (
+    AdminActionForm,
+    AdminActionFormsMixin,
+    action_with_form,
+)
 from nested_admin import NestedModelAdmin, NestedStackedInline, NestedTabularInline
 from simple_history.admin import SimpleHistoryAdmin
+from simple_history.utils import bulk_create_with_history
 
+from editor.models import Assignment
 from lex.concerns import CONCERN_MODELS
 from lex.models import (
     Language,
@@ -88,8 +98,95 @@ class ConcernFilter(admin.SimpleListFilter):
         return queryset
 
 
-class SynsetAdmin(NestedModelAdmin, SimpleHistoryAdmin):
+class AssignSynsetsForm(AdminActionForm):
+    user = forms.ModelChoiceField(
+        label=_("Assign to"),
+        queryset=User.objects.filter(is_active=True).order_by("username"),
+    )
+    goal = forms.ChoiceField(
+        label=_("Goal"),
+        choices=Assignment.Goal.choices,
+        initial=Assignment.Goal.TO_COMPLETE,
+    )
+    instructions = forms.CharField(
+        label=_("Instructions"),
+        required=False,
+        widget=forms.Textarea(),
+        help_text=_("What to do with each synset, e.g. “Add the missing definition”."),
+    )
+    due_date = forms.DateField(
+        label=_("Due Date"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+        help_text=_("Date by which the goal should be completed."),
+    )
+
+    def clean_due_date(self):
+        due_date = self.cleaned_data["due_date"]
+        if due_date and due_date < timezone.localdate():
+            raise forms.ValidationError(_("Can't be in the past."))
+        return due_date
+
+    class Meta:
+        list_objects = False
+        help_text = _("Each selected synset becomes an assignment for this user.")
+        confirm_button_text = _("Assign")
+
+
+class SynsetAdmin(AdminActionFormsMixin, NestedModelAdmin, SimpleHistoryAdmin):
     list_filter = ["wordnet", "status", "pos", ConcernFilter]
+    actions = ["assign_synsets"]
+
+    @action_with_form(
+        AssignSynsetsForm,
+        description=_("Assign selected synsets to a user"),
+    )
+    def assign_synsets(self, request, queryset, data):
+        user = data["user"]
+        synsets = list(queryset.order_by().values_list("pk", "wordnet_id"))
+
+        # Skip synsets the unique constraints on Assignment would reject, so one
+        # conflict doesn't fail the whole batch
+        skipped = Assignment.conflicting_synsets(
+            user, data["goal"], [pk for pk, _wordnet in synsets]
+        )
+
+        new = [
+            Assignment(
+                user=user,
+                assigner=request.user,
+                goal=data["goal"],
+                instructions=data["instructions"],
+                target_synset_id=pk,
+                target_wordnet_id=wordnet_id,
+                due_date=data["due_date"],
+            )
+            for pk, wordnet_id in synsets
+            if pk not in skipped
+        ]
+
+        bulk_create_with_history(new, Assignment, default_user=request.user)
+
+        messages = [
+            ngettext(
+                "%(count)d synset assigned to %(user)s.",
+                "%(count)d synsets assigned to %(user)s.",
+                len(new),
+            )
+            % {"count": len(new), "user": user}
+        ]
+        if skipped:
+            messages.append(
+                ngettext(
+                    "Skipped %(count)d synset that was already assigned.",
+                    "Skipped %(count)d synsets that were already assigned.",
+                    len(skipped),
+                )
+                % {"count": len(skipped)}
+            )
+
+        self.message_user(request, " ".join(messages))
+
     # Django goes wonky and joins with unnecessary tables without this:
     list_select_related = ["pos"]
     list_display = ["__str__", "pos"]

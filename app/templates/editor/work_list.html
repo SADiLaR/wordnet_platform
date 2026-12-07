@@ -47,10 +47,12 @@
         <tr>
           <th>{% trans "Synset" %}</th>
           <th>{% trans "Status" %}</th>
+          <th>{% trans "Instructions" %}</th>
           {% if show_done %}
             <th>{% trans "Done" %}</th>
           {% else %}
             <th>{% trans "Assigned" %}</th>
+            <th>{% trans "Due" %}</th>
           {% endif %}
           <th>{% trans "Goal" %}</th>
           {% if not show_done %}
@@ -62,17 +64,42 @@
         {% for assignment in page_obj %}
           <tr>
             {% include "editor/snippets/_assignment_synset_cells.html" %}
+            <td class="small">
+              {% if assignment.instructions|length > 80 or assignment.instructions.splitlines|length > 2 %}
+                {# Long, or more than two lines: show two, click for the rest #}
+                <details class="instructions">
+                  <summary>
+                    <span class="instructions-preview">{{ assignment.instructions }}</span>
+                    <span class="instructions-less link-primary">{% trans "Show less" %}</span>
+                  </summary>
+                  <div class="instructions-text">{{ assignment.instructions }}</div>
+                </details>
+              {% elif assignment.instructions %}
+                <div class="instructions-text">{{ assignment.instructions }}</div>
+              {% else %}
+                —
+              {% endif %}
+            </td>
             {% if show_done %}
-              <td>
+              <td class="text-nowrap">
                 <time datetime="{{ assignment.done_at|date:'c' }}">
                   {{ assignment.done_at|date }}
                 </time>
               </td>
             {% else %}
-              <td>
+              <td class="text-nowrap">
                 <time datetime="{{ assignment.created_at|date:'c' }}">
                   {{ assignment.created_at|date }}
                 </time>
+              </td>
+              <td class="text-nowrap">
+                {% if assignment.due_date %}
+                  <time datetime="{{ assignment.due_date|date:'c' }}">
+                    {{ assignment.due_date|date }}
+                  </time>
+                {% else %}
+                  —
+                {% endif %}
               </td>
             {% endif %}
             <td>{{ assignment.get_goal_display }}</td>

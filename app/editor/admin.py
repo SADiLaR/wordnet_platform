@@ -34,11 +34,13 @@ class AssignmentAdmin(SimpleHistoryAdmin):
         "__str__",
         "user",
         "goal",
+        "instructions",
         "target_wordnet",
         "source_synset",
         "target_synset",
         "assigner",
         "created_at",
+        "due_date",
         "done_at",
     ]
     ordering = ["-created_at", "-pk"]

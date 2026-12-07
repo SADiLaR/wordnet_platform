@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "nested_admin",
     "django_htmx",
     "django_filters",
+    "rangefilter",
 ]
 if DEBUG:
     INSTALLED_APPS += [

@@ -281,38 +281,69 @@ code {
   min-width: var(--next-step-action-width);
 }
 
-/* Long instructions show two lines; click to read the rest. */
-.instructions,
-.instructions-text {
-  max-width: 40ch;
+/* The arrow that shows more about a row: the browser's own arrow for a <details>, as
+   on the filters, pointing down while the row's details show */
+.more-toggle-icon {
+  display: list-item;
+  list-style: inside disclosure-closed;
 }
 
-.instructions-text {
+.more-toggle[aria-expanded="true"] .more-toggle-icon {
+  list-style-type: disclosure-open;
+}
+
+/* A work list row's details, opened by the arrow: below the row, from the synset's
+   left edge to the row's right edge */
+.work-list-details {
+  grid-column: 2 / -1;
+}
+
+/* Wider screens (Bootstrap's md and up): columns that line up from row to row */
+@media (width >= 768px) {
+  /* The arrow, the synset, the status, the due date and the next step. Each column is
+     as wide as its widest content, except the synset's, which gets the rest. */
+  .work-list {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) repeat(3, auto);
+  }
+
+  /* The Done tab has no Next step column */
+  .work-list-done {
+    grid-template-columns: auto minmax(0, 1fr) repeat(2, auto);
+  }
+
+  /* The heading row, the list and each assignment's row span all the columns, and pass
+     them on to their parts (subgrid), so that all the rows' parts line up */
+  .work-list-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+}
+
+/* Phones: no shared columns. Each assignment's row is a small grid of its own, with
+   the arrow and the synset on the first line. Below the synset come the status and
+   date, then the next step, then the details. */
+@media (width < 768px) {
+  .work-list-item {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+
+  .work-list-synset,
+  .work-list-next {
+    grid-column: 2 / -1;
+  }
+
+  .work-list-status {
+    grid-column: 2;
+  }
+
+  .work-list-date {
+    grid-column: 3;
+  }
+}
+
+.assignment-instructions-text {
   white-space: pre-line;
-}
-
-.instructions summary {
-  list-style: none;
-  cursor: pointer;
-}
-
-.instructions summary::-webkit-details-marker {
-  display: none;
-}
-
-.instructions-preview {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  white-space: pre-line;
-}
-
-.instructions-less,
-.instructions[open] .instructions-preview {
-  display: none;
-}
-
-.instructions[open] .instructions-less {
-  display: inline;
 }

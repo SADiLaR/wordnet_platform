@@ -1,0 +1,39 @@
+{% load i18n %}
+{% comment %}
+A work list row's details: the instructions, if there are any, then the goal and the
+date the work was assigned. They're hidden until the row's arrow shows them
+(`_assignment_more_toggle.html`).
+
+The goal has no column of its own because on most rows the Next step button already
+says it ("Complete synset", "Review synset").
+{% endcomment %}
+<div
+    id="more-{{ assignment.pk }}"
+    class="collapse work-list-details"
+>
+  <div class="small">
+    {% if assignment.instructions %}
+      <div
+          class="assignment-instructions-text limit-text-width mb-1"
+      >{{ assignment.instructions }}</div>
+    {% endif %}
+    <div class="text-secondary">
+      {{ assignment.get_goal_display }}
+      <span aria-hidden="true">·</span>
+      {% with iso=assignment.created_at|date:"c" date=assignment.created_at|date %}
+        {% blocktrans trimmed %}
+          Assigned <time datetime="{{ iso }}">{{ date }}</time>
+        {% endblocktrans %}
+      {% endwith %}
+      {# Only on the Done tab: To do shows the due date in a column of its own #}
+      {% if show_done and assignment.due_date %}
+        <span aria-hidden="true">·</span>
+        {% with iso=assignment.due_date|date:"c" date=assignment.due_date|date %}
+          {% blocktrans trimmed %}
+            Due <time datetime="{{ iso }}">{{ date }}</time>
+          {% endblocktrans %}
+        {% endwith %}
+      {% endif %}
+    </div>
+  </div>
+</div>

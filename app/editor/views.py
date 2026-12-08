@@ -388,7 +388,7 @@ def browse_synsets(request):
     context["filter"] = f
     context["q"] = f.form.cleaned_data.get("search", "").strip()
     # Short searches only match whole words (see make_search_qs)
-    context["whole_words_only"] = len(context["q"]) < MIN_CONTAINS_SEARCH_LENGTH
+    context["whole_words_only"] = 0 < len(context["q"]) < MIN_CONTAINS_SEARCH_LENGTH
     context["min_contains_length"] = MIN_CONTAINS_SEARCH_LENGTH
     context["url_params"] = url_params.urlencode()
     context["new_synset_url"] = _new_synset_url(request)

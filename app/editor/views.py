@@ -23,6 +23,7 @@ from django.views.decorators.http import (
     require_POST,
 )
 
+from lex.concerns import CONCERN_MODELS
 from lex.models import (
     Relation,
     RelationType,
@@ -542,6 +543,16 @@ def _synsets_for_detail_page():
     )
 
 
+def _synset_concerns(pk):
+    """The QA concerns that apply to the synset. One query per concern."""
+    return [
+        concern
+        for model in CONCERN_MODELS.values()
+        for concern in model.objects.concerns()
+        if concern["synsets"].filter(pk=pk).exists()
+    ]
+
+
 def _synset_card_context(pk=None, synset=None, **kwargs):
     if synset is None and pk is None:
         raise ValueError("Either pk or synset must be provided")
@@ -553,12 +564,7 @@ def _synset_card_context(pk=None, synset=None, **kwargs):
     # Synsets in the source wordnet can't be edited here. With nothing to fix, they
     # get no QA warnings either, which saves their queries.
     readonly = synset.wordnet_id == settings.SOURCE_WORDNET_ID
-    concerns = []
-    if not readonly:
-        for model in (Synset, Word, Relation):
-            for concern in model.objects.concerns():
-                if concern["synsets"].filter(pk=pk).exists():
-                    concerns.append(concern)
+    concerns = [] if readonly else _synset_concerns(pk)
 
     senses = _senses(synset)
 
@@ -734,27 +740,26 @@ def synset_status_htmx(request, pk):
             Synset.Status.COMPLETE,
             Synset.Status.REVIEWED,
         ) and not request.POST.get("force_save"):
-            if not synset.definition:
-                warnings.append(_("No definition."))
-
             prefetch_related_objects(
                 [synset],
                 _examples_prefetch("sense_set__senseexample_set"),
                 "sense_set__word",
             )
-            if len(synset.sense_set.all()) < 1:
-                warnings.append(_("No words."))
-            else:
-                for sense in synset.sense_set.all():
-                    if len(sense.senseexample_set.all()) < 1:
-                        warnings.append(
-                            _('"%(word)s" has no usage example.')
-                            % {"word": sense.word.text}
-                        )
+
+            for sense in synset.sense_set.all():
+                if len(sense.senseexample_set.all()) < 1:
+                    warnings.append(
+                        _('"%(word)s" has no usage example.')
+                        % {"word": sense.word.text}
+                    )
             if not Relation.objects.filter(
                 Q(synset_from=pk) | Q(synset_to=pk)
             ).exists():
                 warnings.append(_("No relations."))
+
+            warnings.extend(
+                f"{concern['description']}." for concern in _synset_concerns(pk)
+            )
 
         if warnings:
             context["warnings"] = warnings

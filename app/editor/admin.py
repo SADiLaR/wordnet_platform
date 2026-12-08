@@ -1,9 +1,30 @@
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
+from django_admin_action_forms import AdminActionFormsMixin, action_with_form
 from rangefilter.filters import DateRangeFilterBuilder
 from simple_history.admin import SimpleHistoryAdmin
 
 from editor.models import Assignment
+from lex.admin import AssignSynsetsForm
+
+
+class EditAssignmentsForm(AssignSynsetsForm):
+    """Bulk edit selected assignments: a blank field leaves that field unchanged."""
+
+    # Exclude the goal field and make all remaining fields optional
+    goal = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.required = False
+
+    class Meta:
+        help_text = _(
+            "Provided values overwrite existing values. Blank fields are left unchanged on each assignment."
+        )
+        confirm_button_text = _("Save")
 
 
 class DoneFilter(admin.SimpleListFilter):
@@ -23,7 +44,37 @@ class DoneFilter(admin.SimpleListFilter):
         return queryset
 
 
-class AssignmentAdmin(SimpleHistoryAdmin):
+class AssignmentAdmin(AdminActionFormsMixin, SimpleHistoryAdmin):
+    actions = ["edit_assignments"]
+
+    @action_with_form(
+        EditAssignmentsForm,
+        description=_("Edit selected assignments"),
+    )
+    def edit_assignments(self, request, queryset, data):
+        changes = {
+            name: data[name]
+            for name in EditAssignmentsForm.base_fields
+            if data.get(name)
+        }
+        updated = 0
+        for assignment in queryset:
+            for name, value in changes.items():
+                setattr(assignment, name, value)
+            assignment.save(update_fields=list(changes))
+            updated += 1
+
+        messages = [
+            ngettext(
+                "%(count)d assignment updated.",
+                "%(count)d assignments updated.",
+                updated,
+            )
+            % {"count": updated}
+        ]
+
+        self.message_user(request, " ".join(messages))
+
     list_filter = [
         "target_wordnet",
         "goal",

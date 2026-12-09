@@ -27,6 +27,7 @@ from editor.views import (
     _pos_not_allowed_error,
     _synset_examples,
 )
+from lex.concerns import CONCERN_MODELS
 from lex.models import (
     Language,
     PartOfSpeech,
@@ -49,9 +50,7 @@ from lex.models import (
 LOGIN_QUERIES = 2
 
 # One exists() per concern (synset, word and relation)
-CONCERN_CHECKS = sum(
-    len(model.objects.concerns()) for model in (Synset, Word, Relation)
-)
+CONCERN_CHECKS = sum(len(model.objects.concerns()) for model in CONCERN_MODELS.values())
 
 # fetch synset (with related objects)
 # relations of the synset
@@ -1607,7 +1606,7 @@ class EditorViewTest(TestCase):
 
     def test_status_htmx_post_complete_triggers_warning(self):
         with self.subTest("no words, no relations"):
-            with self.assertNumQueries(LOGIN_QUERIES + 4):
+            with self.assertNumQueries(LOGIN_QUERIES + CONCERN_CHECKS + 4):
                 response = self.client.post(
                     self._get_synset_status_htmx_url(self.synset_a),
                     {"new_status": Synset.Status.COMPLETE},
@@ -1617,7 +1616,7 @@ class EditorViewTest(TestCase):
             self.assertEqual(self.synset_a.status, Synset.Status.STUB)
 
         with self.subTest("missing usage example"):
-            with self.assertNumQueries(LOGIN_QUERIES + 6):
+            with self.assertNumQueries(LOGIN_QUERIES + CONCERN_CHECKS + 6):
                 response = self.client.post(
                     self._get_synset_status_htmx_url(self.synset_c),
                     {"new_status": Synset.Status.COMPLETE},
@@ -1638,7 +1637,9 @@ class EditorViewTest(TestCase):
         self.assertEqual(self.synset_a.status, Synset.Status.COMPLETE)
 
     def test_status_htmx_post_complete_no_warning_when_complete(self):
-        with self.assertNumQueries(LOGIN_QUERIES + 8):
+        # synset_b's word is a noun; match it so the synset has no concerns
+        Synset.objects.filter(pk=self.synset_b.pk).update(pos=self.pos_noun)
+        with self.assertNumQueries(LOGIN_QUERIES + CONCERN_CHECKS + 8):
             response = self.client.post(
                 self._get_synset_status_htmx_url(self.synset_b),
                 {"new_status": Synset.Status.COMPLETE},
@@ -2745,13 +2746,14 @@ class EditorViewTest(TestCase):
         self.assertEqual(self.synset_b.status, Synset.Status.DRAFT)
         # Queries:
         # LOGIN_QUERIES
+        # CONCERN_CHECKS
         # fetch synset
         # open assignments of the synset, with their users (the lock)
         # fetch senses
         # fetch non-empty examples
         # fetch words
         # check for relations
-        with self.assertNumQueries(LOGIN_QUERIES + 6):
+        with self.assertNumQueries(LOGIN_QUERIES + CONCERN_CHECKS + 6):
             response = self.client.post(
                 self._get_synset_status_htmx_url(self.synset_b),
                 {"new_status": Synset.Status.COMPLETE},

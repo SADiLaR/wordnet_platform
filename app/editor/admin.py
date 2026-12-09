@@ -1,5 +1,6 @@
 from django.contrib import admin
 from django.utils.translation import gettext_lazy as _
+from rangefilter.filters import DateRangeFilterBuilder
 from simple_history.admin import SimpleHistoryAdmin
 
 from editor.models import Assignment
@@ -29,6 +30,7 @@ class AssignmentAdmin(SimpleHistoryAdmin):
         "user",
         "assigner",
         DoneFilter,
+        ("due_date", DateRangeFilterBuilder()),
     ]
     list_display = [
         "__str__",

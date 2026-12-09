@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib import admin
 from django.contrib.auth.models import User
+from django.db.models import Exists, OuterRef
 from django.http import HttpResponseRedirect
 from django.shortcuts import reverse
 from django.utils import timezone
@@ -98,6 +99,24 @@ class ConcernFilter(admin.SimpleListFilter):
         return queryset
 
 
+class AssignedFilter(admin.SimpleListFilter):
+    """Filter synsets by whether anyone has an assignment on them."""
+
+    title = _("assigned")
+    parameter_name = "assigned"
+
+    def lookups(self, request, model_admin):
+        return [("yes", _("Assigned")), ("no", _("Not assigned"))]
+
+    def queryset(self, request, queryset):
+        assigned = Assignment.objects.filter(target_synset=OuterRef("pk"))
+        if self.value() == "yes":
+            return queryset.filter(Exists(assigned))
+        if self.value() == "no":
+            return queryset.exclude(Exists(assigned))
+        return queryset
+
+
 class AssignSynsetsForm(AdminActionForm):
     user = forms.ModelChoiceField(
         label=_("Assign to"),
@@ -134,7 +153,7 @@ class AssignSynsetsForm(AdminActionForm):
 
 
 class SynsetAdmin(AdminActionFormsMixin, NestedModelAdmin, SimpleHistoryAdmin):
-    list_filter = ["wordnet", "status", "pos", ConcernFilter]
+    list_filter = ["wordnet", "status", "pos", ConcernFilter, AssignedFilter]
     actions = ["assign_synsets"]
 
     @action_with_form(

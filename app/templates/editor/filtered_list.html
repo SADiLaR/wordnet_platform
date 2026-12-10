@@ -1,9 +1,10 @@
 {% extends "editor/base.html" %}
 {% load i18n %}
 {% comment %}
-A page with a list on the left and filters on the right, e.g. Browse and the work
-list. The filters are fields of one GET form, which the list's own controls (e.g. a
-search box) can be part of too.
+A page with a list and filters, e.g. Browse and the work list. On a wide window the
+filters are on the right, one under another. On a narrower one, where the list needs
+the page's full width, they move above it, side by side. The filters are fields of
+one GET form, which the list's own controls (e.g. a search box) can be part of too.
 
 Blocks:
 - header: the page's heading, and anything else above the form
@@ -21,36 +22,32 @@ Blocks:
     method="get"
     class="row"
 >
-  <div class="mt-2">
-    <a
-        href="#filters"
-        class="d-md-none"
-    >{% trans "Filter results below" %}</a>
-  </div>
-  <div class="col-md-8">
+  <div class="col-lg-8">
     {% block results %}{% endblock %}
   </div>
-  <div class="col-md-4 ps-md-4">
-    <section
-        id="filters"
-        aria-labelledby="filter-heading"
-    >
+  <div class="col-lg-4 ps-lg-4 order-first order-lg-last mb-3 mb-lg-0">
+    <section aria-labelledby="filter-heading">
       <h2
           id="filter-heading"
           class="fs-5"
       >{% trans "Filters" %}</h2>
-      <div class="row mb-2">
-        {% block filters %}{% endblock %}
-      </div>
-      <input
-          type="submit"
-          class="btn btn-primary me-4"
+      <div
+          class="d-flex flex-wrap flex-lg-column align-items-start align-items-lg-stretch
+                 gap-3"
       >
-      {# The same page, without the filters #}
-      <a
-          href="{{ request.path }}"
-          class="btn btn-secondary"
-      >{% trans "Reset" %}</a>
+        {% block filters %}{% endblock %}
+        <div class="d-flex gap-2">
+          <input
+              type="submit"
+              class="btn btn-primary"
+          >
+          {# The same page, without the filters #}
+          <a
+              href="{{ request.path }}"
+              class="btn btn-secondary"
+          >{% trans "Reset" %}</a>
+        </div>
+      </div>
     </section>
   </div>
 </form>

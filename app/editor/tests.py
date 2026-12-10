@@ -2864,7 +2864,18 @@ class WorkListTest(TestCase):
     def _days_ago(self, days):
         return timezone.now() - timedelta(days=days)
 
-    def test_lists_only_own_open_work_oldest_first(self):
+    def test_lists_only_own_open_work_soonest_due_first(self):
+        # Each created before the one it is to come after, so that the order isn't
+        # the order of creation
+        due_later = self._assign(
+            target_synset=self._synset("later"),
+            due_date=timezone.localdate() + timedelta(days=5),
+        )
+        due_sooner = self._assign(
+            target_synset=self._synset("gouer"),
+            due_date=timezone.localdate() + timedelta(days=1),
+        )
+        # Without a due date: last, and among them the oldest first
         newer = self._assign(target_synset=self._synset("nuwer"))
         older = self._assign(target_synset=self._synset("ouer"))
         self._set_dates(newer, created_at=self._days_ago(1))
@@ -2883,7 +2894,8 @@ class WorkListTest(TestCase):
             response = self.client.get(self.url)
 
         self.assertQuerySetEqual(
-            response.context["page_obj"].object_list, [older, newer]
+            response.context["page_obj"].object_list,
+            [due_sooner, due_later, older, newer],
         )
         # Filtering from this tab stays on it: no hidden field for the Done tab
         self.assertNotContains(response, 'name="tab"')
@@ -2897,7 +2909,7 @@ class WorkListTest(TestCase):
         source = self._synset("bron", wordnet=self.wordnet_2)
         self._assign(source_synset=source, target_wordnet=self.wordnet)
 
-        # Queries: as in test_lists_only_own_open_work_oldest_first, but without
+        # Queries: as in test_lists_only_own_open_work_soonest_due_first, but without
         # the locks: there's no synset yet. The row's source synset and target
         # wordnet come with the assignment, not lazily.
         with self.assertNumQueries(LOGIN_QUERIES + 3):
@@ -2921,7 +2933,7 @@ class WorkListTest(TestCase):
         reviewed = self._synset("nagegaan", status=Synset.Status.REVIEWED)
         self._assign(target_synset=reviewed, goal=Assignment.Goal.TO_REVIEW)
 
-        # Queries: as in test_lists_only_own_open_work_oldest_first. Checking the
+        # Queries: as in test_lists_only_own_open_work_soonest_due_first. Checking the
         # goal for each row uses the synset fetched with the assignment.
         with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.get(self.url)
@@ -2958,7 +2970,7 @@ class WorkListTest(TestCase):
         not_waiting = self._synset("na te gaan", status=Synset.Status.COMPLETE)
         self._assign(target_synset=not_waiting, goal=Assignment.Goal.TO_REVIEW)
 
-        # Queries: as in test_lists_only_own_open_work_oldest_first. Who a review
+        # Queries: as in test_lists_only_own_open_work_soonest_due_first. Who a review
         # waits for comes from the locks, fetched for the whole page at once.
         with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.get(self.url)
@@ -2977,7 +2989,7 @@ class WorkListTest(TestCase):
         self._assign(user=completer, target_synset=synset, done_at=timezone.now())
         self._assign(target_synset=synset, goal=Assignment.Goal.TO_REVIEW)
 
-        # Queries: as in test_lists_only_own_open_work_oldest_first
+        # Queries: as in test_lists_only_own_open_work_soonest_due_first
         with self.assertNumQueries(LOGIN_QUERIES + 4):
             response = self.client.get(self.url)
 
@@ -2991,7 +3003,7 @@ class WorkListTest(TestCase):
         self._set_dates(recent, done_at=self._days_ago(1))
         self._assign(target_synset=self._synset("oop"))
 
-        # Queries: as in test_lists_only_own_open_work_oldest_first, for done work
+        # Queries: as in test_lists_only_own_open_work_soonest_due_first, for done work
         with self.assertNumQueries(LOGIN_QUERIES + 3):
             response = self.client.get(self.url, {"tab": "done"})
 
@@ -3025,7 +3037,7 @@ class WorkListTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # fetch the ticked wordnet, to check it's a choice
-        # then as in test_lists_only_own_open_work_oldest_first
+        # then as in test_lists_only_own_open_work_soonest_due_first
         with self.assertNumQueries(LOGIN_QUERIES + 5):
             response = self.client.get(self.url, {**filters, "page": "1"})
 

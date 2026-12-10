@@ -42,74 +42,100 @@
     >
   {% endif %}
   {% if page_obj.paginator.count %}
-    <table class="table table-hover align-middle">
-      <thead>
-        <tr>
-          <th>{% trans "Synset" %}</th>
-          <th>{% trans "Status" %}</th>
-          <th>{% trans "Instructions" %}</th>
-          {% if show_done %}
-            <th>{% trans "Done" %}</th>
-          {% else %}
-            <th>{% trans "Assigned" %}</th>
-            <th>{% trans "Due" %}</th>
-          {% endif %}
-          <th>{% trans "Goal" %}</th>
-          {% if not show_done %}
-            <th>{% trans "Next step" %}</th>
-          {% endif %}
-        </tr>
-      </thead>
-      <tbody>
+    {% comment %}
+      A grid, not a table, so that the layout can change with the screen's width:
+      - Wider screens: a heading row, then a row per assignment. The heading row, the
+        list and each assignment's row share the grid's columns (CSS subgrid), so they
+        line up as a table's would.
+      - Phones: no heading row. Each assignment's row is laid out on its own, over a
+        few lines.
+
+      Screen readers skip the heading row on every screen, so each row names its own
+      values instead (e.g. "Due" before the date).
+    {% endcomment %}
+    <div class="work-list{% if show_done %} work-list-done{% endif %} column-gap-3">
+      <div
+          class="work-list-row d-none d-md-grid fw-bold border-bottom border-2 pb-2"
+          aria-hidden="true"
+      >
+        {# The arrows' column, which needs no heading #}
+        <div></div>
+        <div>{% trans "Synset" %}</div>
+        <div>{% trans "Status" %}</div>
+        {% if show_done %}
+          <div>{% trans "Done" %}</div>
+        {% else %}
+          <div>{% trans "Due" %}</div>
+          <div>{% trans "Next step" %}</div>
+        {% endif %}
+      </div>
+      <ul class="work-list-row list-unstyled mb-0">
         {% for assignment in page_obj %}
-          <tr>
-            {% include "editor/snippets/_assignment_synset_cells.html" %}
-            <td class="small">
-              {% if assignment.instructions|length > 80 or assignment.instructions.splitlines|length > 2 %}
-                {# Long, or more than two lines: show two, click for the rest #}
-                <details class="instructions">
-                  <summary>
-                    <span class="instructions-preview">{{ assignment.instructions }}</span>
-                    <span class="instructions-less link-primary">{% trans "Show less" %}</span>
-                  </summary>
-                  <div class="instructions-text">{{ assignment.instructions }}</div>
-                </details>
-              {% elif assignment.instructions %}
-                <div class="instructions-text">{{ assignment.instructions }}</div>
-              {% else %}
-                —
-              {% endif %}
-            </td>
-            {% if show_done %}
-              <td class="text-nowrap">
-                <time datetime="{{ assignment.done_at|date:'c' }}">
-                  {{ assignment.done_at|date }}
-                </time>
-              </td>
-            {% else %}
-              <td class="text-nowrap">
-                <time datetime="{{ assignment.created_at|date:'c' }}">
-                  {{ assignment.created_at|date }}
-                </time>
-              </td>
-              <td class="text-nowrap">
-                {% if assignment.due_date %}
-                  <time datetime="{{ assignment.due_date|date:'c' }}">
-                    {{ assignment.due_date|date }}
-                  </time>
+          {% with synset=assignment.target_synset %}
+            {% comment %}
+              `align-items-baseline` puts the text of all the row's parts on one line.
+              Without it, the button's text sits lower than the rest, by the padding
+              above it. The details come last, below the whole row.
+
+              The date's label ("Due", "Done") is there twice. The first copy is for
+              sighted phone users, as phones have no heading row. The second is for
+              screen readers, which skip the heading row on every screen.
+            {% endcomment %}
+            <li
+                class="work-list-row work-list-item align-items-baseline column-gap-3 row-gap-2
+                       border-bottom py-2"
+            >
+              <div>{% include "editor/snippets/_assignment_more_toggle.html" %}</div>
+              <div class="work-list-synset">
+                {% include "editor/snippets/_assignment_synset.html" %}
+              </div>
+              <div class="work-list-status">
+                {% if synset %}
+                  <span class="visually-hidden">{% trans "Status" %}</span>
+                  {% include "editor/snippets/_status_badge.html" %}
                 {% else %}
-                  —
+                  {# The synset's part already says it's still to be copied #}
+                  <span aria-hidden="true">—</span>
                 {% endif %}
-              </td>
-            {% endif %}
-            <td>{{ assignment.get_goal_display }}</td>
-            {% if not show_done %}
-              <td>{% include "editor/snippets/_assignment_next_step.html" %}</td>
-            {% endif %}
-          </tr>
+              </div>
+              {% if show_done %}
+                <div class="work-list-date text-nowrap">
+                  <span
+                      class="d-md-none"
+                      aria-hidden="true"
+                  >{% trans "Done" %}</span>
+                  <span class="visually-hidden">{% trans "Done" %}</span>
+                  <time datetime="{{ assignment.done_at|date:'c' }}">
+                    {{ assignment.done_at|date }}
+                  </time>
+                </div>
+              {% else %}
+                <div class="work-list-date text-nowrap">
+                  <span
+                      class="d-md-none"
+                      aria-hidden="true"
+                  >{% trans "Due" %}</span>
+                  <span class="visually-hidden">{% trans "Due" %}</span>
+                  {% if assignment.due_date %}
+                    <time datetime="{{ assignment.due_date|date:'c' }}">
+                      {{ assignment.due_date|date }}
+                    </time>
+                  {% else %}
+                    <span aria-hidden="true">—</span>
+                    {# Translators: after "Due", for work that has no due date #}
+                    <span class="visually-hidden">{% trans "none" %}</span>
+                  {% endif %}
+                </div>
+                <div class="work-list-next">
+                  {% include "editor/snippets/_assignment_next_step.html" %}
+                </div>
+              {% endif %}
+              {% include "editor/snippets/_assignment_more.html" %}
+            </li>
+          {% endwith %}
         {% endfor %}
-      </tbody>
-    </table>
+      </ul>
+    </div>
     {% include "editor/browse/_pagination.html" %}
   {% elif show_done %}
     <p class="text-secondary">{% trans "Nothing done yet." %}</p>

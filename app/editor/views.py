@@ -6,7 +6,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db.models import Exists, OuterRef, Prefetch, Q, prefetch_related_objects
+from django.db.models import Exists, F, OuterRef, Prefetch, Q, prefetch_related_objects
 from django.db.models.functions import Length
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseNotAllowed
 from django.shortcuts import get_object_or_404, redirect, render
@@ -263,8 +263,11 @@ def work_list(request):
         # The most recently done first
         assignments = assignments.order_by("-done_at", "-pk")
     else:
-        # Oldest first: the work that has waited longest
-        assignments = assignments.order_by("created_at", "pk")
+        # The soonest due first, then work without a due date. Among the same due
+        # date, the work that has waited longest first.
+        assignments = assignments.order_by(
+            F("due_date").asc(nulls_last=True), "created_at", "pk"
+        )
         # Each row's synset with its open assignments (and their users), to work out
         # its lock below. One query for the whole page.
         open_assignments = Assignment.objects.filter(

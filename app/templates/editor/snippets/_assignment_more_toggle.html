@@ -1,0 +1,26 @@
+{% load i18n %}
+{% comment %}
+A work list row's arrow, before its synset. Clicking it shows or hides the row's
+details (`_assignment_more.html`), using Bootstrap's collapse. Bootstrap also sets
+`aria-expanded` on the button, which tells screen readers whether the details are
+open.
+
+The span is empty: the CSS draws the arrow, the same one as on the filters, and
+points it down while the details are open.
+
+Like the Next step buttons' labels, the label names the synset: a column of arrows
+all called "More" would mean nothing to someone using a screen reader.
+{% endcomment %}
+{% firstof synset assignment.source_synset as synset_name %}
+{% blocktrans asvar label trimmed %}More: {{ synset_name }}{% endblocktrans %}
+<button
+    type="button"
+    class="btn btn-link text-decoration-none more-toggle p-0"
+    data-bs-toggle="collapse"
+    data-bs-target="#more-{{ assignment.pk }}"
+    aria-controls="more-{{ assignment.pk }}"
+    aria-expanded="false"
+    aria-label="{{ label }}"
+>
+  <span class="more-toggle-icon"></span>
+</button>

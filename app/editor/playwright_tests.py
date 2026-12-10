@@ -271,13 +271,18 @@ def test_add_usage_example_focuses_textarea(page: Page):
 
 @pytest.mark.usefixtures("logged_in")
 @pytest.mark.parametrize(
-    "viewport, visible",
+    "viewport, above",
     [("mobile", True), ("small_screen", False), ("desktop", False)],
 )
-def test_filter_link_by_viewport(page: Page, viewport, visible):
+def test_filters_position_by_viewport(page: Page, viewport, above):
+    # Narrow: above the list, which needs the page's full width. Wide: beside it.
     page.set_viewport_size(VIEWPORTS[viewport])
     page.goto(reverse("editor:browse_synsets"))
 
-    link = page.get_by_role("link", name="Filter results below", include_hidden=True)
-    expect(link).to_be_attached()
-    expect(link).to_be_visible(visible=visible)
+    filters = page.get_by_role("region", name="Filters").bounding_box()
+    # The first part of Browse's list
+    search = page.get_by_role("region", name="Search form").bounding_box()
+    if above:
+        assert filters["y"] + filters["height"] <= search["y"]
+    else:
+        assert filters["x"] >= search["x"] + search["width"]

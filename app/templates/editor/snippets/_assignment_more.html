@@ -28,11 +28,7 @@ says it ("Complete synset", "Review synset").
       {# Only on the Done tab: To do shows the due date in a column of its own #}
       {% if show_done and assignment.due_date %}
         <span aria-hidden="true">·</span>
-        {% with iso=assignment.due_date|date:"c" date=assignment.due_date|date %}
-          {% blocktrans trimmed %}
-            Due <time datetime="{{ iso }}">{{ date }}</time>
-          {% endblocktrans %}
-        {% endwith %}
+        {% include "editor/snippets/_due_date.html" %}
       {% endif %}
     </div>
   </div>

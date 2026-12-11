@@ -1,0 +1,7 @@
+{% load i18n %}
+{# Whether the user may edit a synset that someone else has: only admin users may #}
+{% if readonly %}
+  {% trans "You can view it, but not edit it." %}
+{% else %}
+  {% trans "As an admin user, you can still edit it." %}
+{% endif %}

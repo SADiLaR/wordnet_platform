@@ -1,0 +1,7 @@
+{% load i18n %}
+{# An assignment's due date, in a line of text. Only for an assignment that has one #}
+{% with iso=assignment.due_date|date:"c" date=assignment.due_date|date %}
+  {% blocktrans trimmed %}
+    Due <time datetime="{{ iso }}">{{ date }}</time>
+  {% endblocktrans %}
+{% endwith %}

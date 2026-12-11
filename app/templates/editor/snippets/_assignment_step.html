@@ -1,0 +1,38 @@
+{% load i18n editor %}
+{% comment %}
+The next step of the user's assignment on the synset page: Mark as done once the synset
+has the status the assignment needs, and until then, which status that is.
+
+Views that may change the status send this again (`_add_assignment_step()` in views.py),
+since any edit sets the synset back to draft.
+{% endcomment %}
+<div
+    class="assignment-step"
+    {% if oob %}hx-swap-oob="outerHTML:.assignment-step"{% endif %}
+>
+  {% if assignment.goal_reached %}
+    <form
+        action="{% url 'editor:mark_assignment_done' assignment.pk %}"
+        method="post"
+    >
+      {% csrf_token %}
+      {% comment %}
+        Once done, on to the Work list for the next piece of work: the view's default,
+        so there's no `next`. If it's refused, back to this page, where the user can
+        see why. Not the request's own path: after an edit, that is the HTMX view's.
+      {% endcomment %}
+      <input
+          type="hidden"
+          name="next_if_refused"
+          value="{{ assignment.target_synset.get_absolute_url }}"
+      >
+      <button class="btn btn-sm btn-outline-primary">
+        <span aria-hidden="true">✓</span> {% trans "Mark as done" %}
+      </button>
+    </form>
+  {% else %}
+    {% blocktrans trimmed with status=assignment.goal_status|status_badge_in_text %}
+      To finish, set the status to {{ status }}.
+    {% endblocktrans %}
+  {% endif %}
+</div>

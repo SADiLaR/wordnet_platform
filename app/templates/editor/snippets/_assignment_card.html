@@ -1,0 +1,52 @@
+{% load i18n %}
+{% comment %}
+The user's own open assignment on the synset page: its goal, due date and next step in
+the header, then its instructions.
+
+The instructions are always shown, as people would miss them if they had to open them.
+
+`lock` is the open assignment whose turn it is. If that isn't this one, this is a review
+assigned up front, still waiting for someone else to complete the synset. There is no
+next step yet, and the card says who has the synset.
+{% endcomment %}
+<div class="card border-primary">
+  <div
+      class="card-header assignment-header bg-primary-subtle py-1
+             d-flex flex-wrap justify-content-between align-items-center column-gap-3 row-gap-1"
+  >
+    <div class="d-flex flex-wrap align-items-baseline column-gap-1">
+      <h2 class="h6 mb-0">{{ assignment.get_goal_display }}</h2>
+      {% if assignment.due_date %}
+        <div class="small">
+          <span aria-hidden="true">·</span>
+          {% include "editor/snippets/_due_date.html" %}
+        </div>
+      {% endif %}
+    </div>
+    {% if assignment == lock %}
+      <div class="small">{% include "editor/snippets/_assignment_step.html" %}</div>
+    {% endif %}
+  </div>
+  <div class="card-body py-2 small">
+    {% if assignment.instructions %}
+      {# Sighted users can see that the text belongs to the header above it #}
+      <h3 class="visually-hidden">{% trans "Notes" %}</h3>
+      <div
+          class="assignment-instructions-text limit-text-width"
+      >{{ assignment.instructions }}</div>
+    {% elif assignment == lock %}
+      <p class="text-secondary">{% trans "No notes." %}</p>
+    {% endif %}
+    {% if assignment != lock %}
+      <div {% if assignment.instructions %}class="mt-2"{% endif %}>
+        {# Only a "complete" assignment makes a review wait, so that's what `lock` is #}
+        {% with name=lock.user.get_full_name|default:lock.user.username %}
+          {% blocktrans trimmed %}
+            This synset is assigned to {{ name }} to complete.
+          {% endblocktrans %}
+        {% endwith %}
+        {% include "editor/snippets/_edit_access.html" %}
+      </div>
+    {% endif %}
+  </div>
+</div>

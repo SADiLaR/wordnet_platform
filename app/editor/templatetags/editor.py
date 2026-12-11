@@ -6,7 +6,7 @@ from django import template
 from django.utils.safestring import mark_safe
 
 from editor.forms import SenseExampleForm
-from editor.views import _pos_not_allowed_error
+from editor.views import _pos_not_allowed_error, _status_badge_in_text
 
 register = template.Library()
 
@@ -51,6 +51,13 @@ def word_texts(senses):
 @register.filter()
 def pos_not_allowed_error(synset):
     return _pos_not_allowed_error(synset)
+
+
+# A `Synset.Status` as a badge, for use inside a translated sentence, where {% include %}
+# isn't allowed. The views' messages use the same function.
+@register.filter()
+def status_badge_in_text(status):
+    return _status_badge_in_text(status)
 
 
 # The sense example form: for editing `example`, or for adding one to the sense when

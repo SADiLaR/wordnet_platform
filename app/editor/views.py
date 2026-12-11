@@ -84,6 +84,18 @@ def _save_updated_synset(synset, updated_fields=None):
     synset.save(update_fields=updated_fields)
 
 
+def _open_assignments(synset):
+    """The synset's open assignments, with their users. One query.
+
+    Each one's `target_synset` is `synset` itself, not a copy fetched from the
+    database. So after a view changes the synset's status, `goal_reached()` goes by the
+    new status, without another query.
+    """
+    return list(
+        synset.target_assignments.filter(done_at__isnull=True).select_related("user")
+    )
+
+
 def _lock(synset):
     """Look up the synset's lock: its current open assignment, or None.
 
@@ -92,10 +104,7 @@ def _lock(synset):
     assignment, the "complete" one is the lock: a review assigned up front waits
     until the completing is done.
     """
-    open_assignments = Assignment.objects.filter(
-        target_synset=synset, done_at__isnull=True
-    ).select_related("user")
-    return _lock_among(open_assignments)
+    return _lock_among(_open_assignments(synset))
 
 
 def _lock_among(open_assignments):
@@ -124,13 +133,32 @@ def _can_edit(user, lock):
 
 
 def _check_can_edit(user, synset):
-    """Raise PermissionDenied unless the user may change the synset.
+    """Return the synset's lock, or raise PermissionDenied if the user may not edit it.
 
     The page hides the controls on a synset the user may not change, so this is the
     backstop: a page left open while the synset was assigned, or a hand-made request.
     """
-    if not _can_edit(user, _lock(synset)):
+    lock = _lock(synset)
+    if not _can_edit(user, lock):
         raise PermissionDenied
+    return lock
+
+
+def _add_assignment_step(request, response, lock):
+    """Add the next step of the user's own assignment, as an out-of-band swap.
+
+    For responses to a change that may have changed the synset's status: Mark as done
+    is shown only while the synset has the status the assignment needs. Adds nothing
+    unless the synset is locked to this user, as then the page shows no next step.
+    """
+    if lock is not None and lock.user_id == request.user.pk:
+        response.write(
+            render_to_string(
+                "editor/snippets/_assignment_step.html",
+                {"assignment": lock, "oob": True},
+                request,
+            )
+        )
 
 
 def _render_with_summary(request, template, context, senses=None):
@@ -139,7 +167,9 @@ def _render_with_summary(request, template, context, senses=None):
     After `template`, the response has the synset's heading, tab title and status, so
     that those parts of the page stay up to date. HTMX replaces the matching elements
     wherever they are on the page. Views that change a synset's content respond with
-    this.
+    this. If the user has an assignment on the synset, its next step is updated too.
+
+    `context` needs the `synset` and its `lock` (from `_check_can_edit()`).
 
     The heading lists the synset's words. A view that has just rendered the senses
     passes them in, which saves querying them again.
@@ -154,6 +184,7 @@ def _render_with_summary(request, template, context, senses=None):
             "editor/snippets/_synset_summary_oob.html", summary_context, request
         )
     )
+    _add_assignment_step(request, response, context["lock"])
     return response
 
 
@@ -343,9 +374,15 @@ def work_list(request):
     return render(request, "editor/work_list.html", context)
 
 
-def _redirect_back(request):
-    """Redirect to the page the form was on (`next`), or else the Work list."""
+def _redirect_back(request, refused=False):
+    """Redirect to the page the form names in `next`, or else the Work list.
+
+    A form can name another page for when its request is refused, in
+    `next_if_refused`, e.g. the page where the user can fix what was wrong.
+    """
     url = request.POST.get("next")
+    if refused:
+        url = request.POST.get("next_if_refused", url)
     # Only a page on this site, so the link can't send the user elsewhere
     if not url_has_allowed_host_and_scheme(
         url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
@@ -354,16 +391,21 @@ def _redirect_back(request):
     return redirect(url)
 
 
-def _goal_not_reached_message(assignment):
-    """Say which status the synset has, and which it needs before it can be done.
+def _status_badge_in_text(status):
+    """A `Synset.Status` as a badge, as in the Work list's rows, for use in a sentence."""
+    badge = render_to_string(
+        "editor/snippets/_status_badge.html",
+        # The class centres the badge's text on the sentence's
+        {"badge_status": status, "badge_class": "badge-in-text"},
+    )
+    # Without the template's line breaks, which would show as spaces, e.g. before a
+    # full stop
+    return mark_safe(badge.strip())
 
-    The statuses are badges, as in the Work list's rows.
-    """
+
+def _goal_not_reached_message(assignment):
+    """Say which status the synset has, and which it needs before it can be done."""
     synset = assignment.target_synset
-    goal_status = assignment.goal_status()
-    badge = "editor/snippets/_status_badge.html"
-    # Centres the badges' text on the sentence's
-    badge_class = "badge-in-text"
     # The values are escaped (format_html, templates); the text is the translation's
     return mark_safe(
         _(
@@ -372,12 +414,8 @@ def _goal_not_reached_message(assignment):
         )
         % {
             "synset": format_html("<q>{}</q>", synset),
-            "status": render_to_string(
-                badge, {"synset": synset, "badge_class": badge_class}
-            ).strip(),
-            "goal_status": render_to_string(
-                badge, {"badge_status": goal_status, "badge_class": badge_class}
-            ).strip(),
+            "status": _status_badge_in_text(Synset.Status(synset.status)),
+            "goal_status": _status_badge_in_text(assignment.goal_status()),
         }
     )
 
@@ -394,8 +432,8 @@ def mark_assignment_done(request, pk):
     - the synset's status hasn't reached the assignment's goal yet;
     - the assignment is a review, and someone else hasn't marked their assignment to
       complete the synset as done yet.
-    The Work list shows Mark as done only when none applies, so a refusal means the
-    user's page was out of date.
+    The Work list and the synset page show Mark as done only when none applies, so a
+    refusal means the user's page was out of date.
     """
     assignment = (
         Assignment.objects.select_related("target_synset")
@@ -417,11 +455,11 @@ def mark_assignment_done(request, pk):
             request,
             _("Assignment not marked as done. It’s no longer open on your Work list."),
         )
-        return _redirect_back(request)
+        return _redirect_back(request, refused=True)
     synset = assignment.target_synset
     if not assignment.goal_reached():
         messages.warning(request, _goal_not_reached_message(assignment))
-        return _redirect_back(request)
+        return _redirect_back(request, refused=True)
     lock = _lock(synset)
     if lock != assignment:
         # `assignment` is a review, and `lock` is someone else's assignment to
@@ -434,7 +472,7 @@ def mark_assignment_done(request, pk):
             )
             % {"name": _display_name(lock.user), "synset": synset},
         )
-        return _redirect_back(request)
+        return _redirect_back(request, refused=True)
     assignment.done_at = timezone.now()
     assignment.save(update_fields=["done_at"])
     messages.success(
@@ -644,12 +682,15 @@ def _source_synset_card_context(synset):
 
 
 def _synset_page_context(request, **kwargs):
-    """Context for the whole synset page: the synset, the card beside it and its lock.
+    """Context for the whole synset page: the synset, the card beside it, who has it.
 
     Takes the same arguments as `_synset_card_context()`. The card beside the synset
     gets its own dict, under `copies_card` for a synset in the source wordnet, else
     `source_card`, so that its keys can't clash with the synset's. A synset locked to
     someone else is shown read-only, with who has it.
+
+    `assignment` is the user's own open assignment on the synset, if any. It isn't
+    always the lock: a review assigned up front waits for someone else's work.
     """
     context = _synset_card_context(**kwargs)
     synset = context["synset"]
@@ -660,8 +701,13 @@ def _synset_page_context(request, **kwargs):
     else:
         context["source_card"] = _source_synset_card_context(synset)
     # A synset in the source wordnet is read-only anyway, so its lock doesn't matter
-    lock = None if context["readonly"] else _lock(synset)
+    open_assignments = [] if context["readonly"] else _open_assignments(synset)
+    lock = _lock_among(open_assignments)
     context["lock"] = lock
+    # At most one: a person gets only one assignment per synset
+    context["assignment"] = next(
+        (a for a in open_assignments if a.user_id == request.user.pk), None
+    )
     if not _can_edit(request.user, lock):
         context["readonly"] = True
     context["change_pos_form"] = None
@@ -764,9 +810,10 @@ def delete_synset(request, pk):
 def synset_status_htmx(request, pk):
     synset = get_object_or_404(Synset, pk=pk)
     context = {"synset": synset}
+    lock = None
 
     if request.method == "POST":
-        _check_can_edit(request.user, synset)
+        lock = _check_can_edit(request.user, synset)
         status = request.POST["new_status"]
         warnings = []
 
@@ -803,11 +850,13 @@ def synset_status_htmx(request, pk):
             synset.status = status
             synset.save(update_fields=["status"])
 
-    return render(
+    response = render(
         request,
         "editor/snippets/_status_control.html",
         context,
     )
+    _add_assignment_step(request, response, lock)
+    return response
 
 
 def synset_definition(request, pk):
@@ -915,7 +964,7 @@ def delete_synset_example_htmx(request, synset_pk, pk):
 def add_sense_htmx(request, pk):
     """Link a word to the synset: an existing one, or a new one created from its text."""
     synset = get_object_or_404(Synset.objects.select_related("wordnet", "pos"), pk=pk)
-    _check_can_edit(request.user, synset)
+    lock = _check_can_edit(request.user, synset)
 
     if "word_text" in request.POST:
         word, error = _find_or_create_word(request.POST["word_text"], synset)
@@ -938,6 +987,7 @@ def add_sense_htmx(request, pk):
     senses = _senses(synset)
     context = {
         "synset": synset,
+        "lock": lock,
         "senses": senses,
         "saved_pk": sense.pk if sense else None,
         "already_linked_word": already_linked_word,
@@ -953,11 +1003,12 @@ def add_sense_htmx(request, pk):
 def delete_sense_htmx(request, synset_pk, sense_pk):
     # The word list checks the POS, to offer adding words
     synset = get_object_or_404(Synset.objects.select_related("pos"), pk=synset_pk)
-    _check_can_edit(request.user, synset)
+    lock = _check_can_edit(request.user, synset)
     sense = get_object_or_404(Sense.objects.select_related("synset"), pk=sense_pk)
 
     context = {
         "synset": synset,
+        "lock": lock,
         "senses": _senses(synset),
     }
 
@@ -978,7 +1029,7 @@ def delete_sense_htmx(request, synset_pk, sense_pk):
     )
 
 
-def _render_sense_item(request, synset, sense, failed_form=None, saved_pk=None):
+def _render_sense_item(request, synset, sense, lock, failed_form=None, saved_pk=None):
     # A form that failed validation is attached to the sense, so the template can
     # re-open that one form with its errors (see the `example_form` filter). It isn't
     # a model field; it only exists on this instance, for this response.
@@ -986,6 +1037,7 @@ def _render_sense_item(request, synset, sense, failed_form=None, saved_pk=None):
     sense.failed_form = failed_form
     context = {
         "synset": synset,
+        "lock": lock,
         "sense": sense,
         # Briefly highlights the example just saved, which sorting may have moved
         "saved_pk": saved_pk,
@@ -1013,17 +1065,17 @@ def save_sense_example_htmx(request, synset_pk, example_pk=None):
         )
         sense = example.sense
     synset = sense.synset
-    _check_can_edit(request.user, synset)
+    lock = _check_can_edit(request.user, synset)
     form = SenseExampleForm(request.POST, instance=example)
     if not form.is_valid():
-        return _render_sense_item(request, synset, sense, failed_form=form)
+        return _render_sense_item(request, synset, sense, lock, failed_form=form)
     # A new example always counts as changed. For an edit, saving unchanged text
     # shouldn't cost a reviewed synset its status.
     if not form.has_changed():
-        return _render_sense_item(request, synset, sense)
+        return _render_sense_item(request, synset, sense, lock)
     form.save()
     _save_updated_synset(synset)
-    return _render_sense_item(request, synset, sense, saved_pk=example.pk)
+    return _render_sense_item(request, synset, sense, lock, saved_pk=example.pk)
 
 
 @require_POST
@@ -1035,10 +1087,10 @@ def delete_sense_example_htmx(request, synset_pk, example_pk):
     )
     sense = example.sense
     synset = sense.synset
-    _check_can_edit(request.user, synset)
+    lock = _check_can_edit(request.user, synset)
     example.delete()
     _save_updated_synset(synset)
-    return _render_sense_item(request, synset, sense)
+    return _render_sense_item(request, synset, sense, lock)
 
 
 @require_GET
@@ -1114,7 +1166,7 @@ def add_relation_htmx(request, pk):
     # Checks this synset's lock only, not the other synset's. The relation shows on
     # both synsets' pages, but the edit is made here, and only this synset is set to
     # draft.
-    _check_can_edit(request.user, synset)
+    lock = _check_can_edit(request.user, synset)
 
     type_id = request.POST.get("type")
     direction = request.POST.get("direction")
@@ -1128,16 +1180,16 @@ def add_relation_htmx(request, pk):
         synset_from = target_synset
         synset_to = synset
     else:
-        context = _synset_card_context(synset=synset)
+        context = _synset_card_context(synset=synset, lock=lock)
         context["error"] = _("Invalid relation direction")
         return _render_with_summary(request, "editor/snippets/_relations.html", context)
 
     if target_synset.wordnet_id != synset.wordnet_id:
-        context = _synset_card_context(synset=synset)
+        context = _synset_card_context(synset=synset, lock=lock)
         context["error"] = _("Synsets belong to different wordnets")
         return _render_with_summary(request, "editor/snippets/_relations.html", context)
     if target_synset.pk == synset.pk:
-        context = _synset_card_context(synset=synset)
+        context = _synset_card_context(synset=synset, lock=lock)
         context["error"] = _("A synset cannot be related to itself")
         return _render_with_summary(request, "editor/snippets/_relations.html", context)
 
@@ -1145,13 +1197,13 @@ def add_relation_htmx(request, pk):
     if Relation.objects.filter(
         synset_from=synset_to, synset_to=synset_from, type=rel_type
     ).exists():
-        context = _synset_card_context(synset=synset)
+        context = _synset_card_context(synset=synset, lock=lock)
         context["error"] = _("This relation already exists in the opposite direction")
         return _render_with_summary(request, "editor/snippets/_relations.html", context)
     elif Relation.objects.filter(
         synset_from=synset_from, synset_to=synset_to, type=rel_type
     ).exists():
-        context = _synset_card_context(synset=synset)
+        context = _synset_card_context(synset=synset, lock=lock)
         context["error"] = _("This relation already exists")
         return _render_with_summary(request, "editor/snippets/_relations.html", context)
     rel = Relation.objects.create(
@@ -1163,7 +1215,7 @@ def add_relation_htmx(request, pk):
     return _render_with_summary(
         request,
         "editor/snippets/_relations.html",
-        context=_synset_card_context(synset=synset, saved_pk=rel.pk),
+        context=_synset_card_context(synset=synset, lock=lock, saved_pk=rel.pk),
     )
 
 
@@ -1171,7 +1223,7 @@ def add_relation_htmx(request, pk):
 def delete_relation_htmx(request, synset_pk, rel_pk):
     synset = get_object_or_404(Synset, pk=synset_pk)
     # Checks this synset's lock only, as when adding a relation
-    _check_can_edit(request.user, synset)
+    lock = _check_can_edit(request.user, synset)
     context = {}
     try:
         relation = Relation.objects.get(pk=rel_pk)
@@ -1186,7 +1238,7 @@ def delete_relation_htmx(request, synset_pk, rel_pk):
         # We wanted it gone, so let's not complain. Could be a race condition between
         # different users/windows, or a retry due to an unreceived response.
         pass
-    context.update(_synset_card_context(synset=synset))
+    context.update(_synset_card_context(synset=synset, lock=lock))
     return _render_with_summary(
         request,
         "editor/snippets/_relations.html",

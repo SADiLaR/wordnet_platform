@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import date, timedelta
+from html import unescape
 from threading import Event
 from urllib.parse import parse_qs, urlsplit
 
@@ -2754,6 +2755,9 @@ class EditorViewTest(TestCase):
         Synset.objects.filter(pk=self.synset_b.pk).update(status=Synset.Status.COMPLETE)
         self.synset_b.refresh_from_db()
         self.assertEqual(self.synset_b.status, Synset.Status.COMPLETE)
+        # The user has the synset, and could mark the work as done
+        assignment = self._assign(self.synset_b, self.user)
+        self.assertTrue(assignment.goal_reached())
         self.assertTrue(SenseExample.objects.filter(pk=self.sense_example.pk).exists())
         # Queries:
         # LOGIN_QUERIES
@@ -2774,6 +2778,10 @@ class EditorViewTest(TestCase):
         self.synset_b.refresh_from_db()
         self.assertEqual(self.synset_b.status, Synset.Status.DRAFT)
         self.assertEqual(self._oob_status(response), Synset.Status.DRAFT)
+        # Back to draft, so the user's assignment can't be marked as done any more
+        step = str(self._oob_element(response, ".assignment-step"))
+        self.assertNotIn("Mark as done", step)
+        self.assertIn("To finish, set the status to", step)
 
     def test_delete_sense_example_htmx_wrong_synset(self):
         # sense_example belongs to synset_b (through sense_1), not synset_c
@@ -2963,7 +2971,7 @@ class EditorViewTest(TestCase):
         self.synset_b.refresh_from_db()
         self.assertEqual(self.synset_b.status, Synset.Status.DRAFT)
 
-    def _assign(self, synset, user, goal=Assignment.Goal.TO_COMPLETE):
+    def _assign(self, synset, user, goal=Assignment.Goal.TO_COMPLETE, **kwargs):
         """Assign the synset to the user, as an open assignment."""
         return Assignment.objects.create(
             user=user,
@@ -2971,13 +2979,14 @@ class EditorViewTest(TestCase):
             goal=goal,
             target_synset=synset,
             target_wordnet=synset.wordnet,
+            **kwargs,
         )
 
     def test_synset_detail_locked_to_someone_else(self):
         thandi = User.objects.create_user(
             username="thandi", first_name="Thandi", last_name="Nkosi"
         )
-        self._assign(self.synset_a, thandi)
+        self._assign(self.synset_a, thandi, instructions="Voeg 'n definisie by.")
         # synset_a has no words, so the page has no sense examples to fetch
         self.assertFalse(self.synset_a.sense_set.exists())
         # Queries:
@@ -2986,10 +2995,10 @@ class EditorViewTest(TestCase):
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES):
             response = self.client.get(self._get_synset_detail_url(self.synset_a))
         self.assertTrue(response.context["readonly"])
-        self.assertContains(
-            response, "This synset is assigned to Thandi Nkosi to complete."
-        )
+        self.assertContains(response, "Synset assigned to Thandi Nkosi to complete")
         self.assertContains(response, "You can view it, but not edit it.")
+        # The instructions are for Thandi only
+        self.assertNotIn("Voeg 'n definisie by.", self._page_text(response))
         # The source card hides its link controls, as the other snippets do
         self.assertNotContains(
             response,
@@ -2997,18 +3006,147 @@ class EditorViewTest(TestCase):
         )
 
     def test_synset_detail_locked_to_you(self):
-        self._assign(self.synset_a, self.user)
+        self._assign(
+            self.synset_a,
+            self.user,
+            instructions="Voeg 'n definisie by.",
+            due_date=date(2027, 1, 22),
+        )
+        self.assertNotEqual(self.synset_a.status, Synset.Status.COMPLETE)
         # Queries:
         # LOGIN_QUERIES
         # SYNSET_DETAIL_QUERIES
         with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES):
             response = self.client.get(self._get_synset_detail_url(self.synset_a))
         self.assertFalse(response.context["readonly"])
-        self.assertNotContains(response, "This synset is assigned to")
+        self.assertNotContains(response, "Synset assigned to")
         self.assertContains(
             response,
             reverse("editor:link_synset_form_htmx", kwargs={"pk": self.synset_a.pk}),
         )
+        # Your assignment: its goal, due date, instructions, and what's still needed
+        text = self._page_text(response)
+        self.assertIn("To complete · Due Jan. 22, 2027", text)
+        self.assertIn("Voeg 'n definisie by.", text)
+        self.assertNotIn("No notes.", text)
+        self.assertIn("To finish, set the status to Complete.", text)
+        self.assertNotIn("Mark as done", text)
+
+    def test_synset_detail_your_review_waits(self):
+        # Already reviewed, so that only the wait keeps Mark as done away
+        self.synset_a.status = Synset.Status.REVIEWED
+        self.synset_a.save()
+        thandi = User.objects.create_user(username="thandi")
+        self._assign(self.synset_a, thandi)
+        self._assign(
+            self.synset_a,
+            self.user,
+            goal=Assignment.Goal.TO_REVIEW,
+            instructions="Kyk na die definisie.",
+        )
+        # Queries:
+        # LOGIN_QUERIES
+        # SYNSET_DETAIL_QUERIES
+        with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES):
+            response = self.client.get(self._get_synset_detail_url(self.synset_a))
+        text = self._page_text(response)
+        # Your assignment says who you're waiting for, instead of the separate notice
+        self.assertIn("This synset is assigned to thandi to complete.", text)
+        self.assertNotIn("Synset assigned to", text)
+        self.assertIn("To review", text)
+        self.assertIn("Kyk na die definisie.", text)
+        self.assertNotIn("To finish", text)
+        self.assertNotIn("Mark as done", text)
+
+    def _page_text(self, response):
+        """The response's text without its tags, on one line."""
+        return " ".join(unescape(strip_tags(response.content.decode())).split())
+
+    def _set_status(self, synset, status):
+        """Set the status on the synset page, past any warnings."""
+        # Queries:
+        # LOGIN_QUERIES
+        # fetch synset
+        # open assignments of the synset, with their users (the lock)
+        # update synset
+        # insert history record
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
+            return self.client.post(
+                self._get_synset_status_htmx_url(synset),
+                {"new_status": status, "force_save": "true"},
+            )
+
+    def _mark_as_done_form(self, step, assignment):
+        """The URL and fields of the Mark as done form in the assignment's next step."""
+        attributes = [dict(e.attributes) for e in self._html_elements(step)]
+        url = reverse("editor:mark_assignment_done", kwargs={"pk": assignment.pk})
+        self.assertIn(url, [a.get("action") for a in attributes])
+        return url, {a["name"]: a["value"] for a in attributes if "name" in a}
+
+    def test_refused_mark_as_done_stays_on_the_synset_page(self):
+        self.synset_a.status = Synset.Status.COMPLETE
+        self.synset_a.save()
+        assignment = self._assign(self.synset_a, self.user)
+        # Queries:
+        # LOGIN_QUERIES
+        # SYNSET_DETAIL_QUERIES
+        with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES):
+            page = self.client.get(self._get_synset_detail_url(self.synset_a))
+        # This assignment has no instructions
+        self.assertIn("No notes.", self._page_text(page))
+        step = self._element_with_class(page, "assignment-step")
+        url, fields = self._mark_as_done_form(step, assignment)
+        # Edited in another tab since, which set it back to draft
+        Synset.objects.filter(pk=self.synset_a.pk).update(status=Synset.Status.DRAFT)
+
+        # Queries:
+        # LOGIN_QUERIES
+        # fetch the assignment, with its synset
+        with self.assertNumQueries(LOGIN_QUERIES + 1):
+            response = self.client.post(url, fields)
+
+        assignment.refresh_from_db()
+        self.assertIsNone(assignment.done_at)
+        self.assertRedirects(
+            response,
+            self._get_synset_detail_url(self.synset_a),
+            fetch_redirect_response=False,
+        )
+
+    def test_reaching_the_goal_offers_mark_as_done(self):
+        assignment = self._assign(self.synset_b, self.user)
+        self.assertFalse(assignment.goal_reached())
+
+        response = self._set_status(self.synset_b, Synset.Status.COMPLETE)
+
+        step = self._oob_element(response, ".assignment-step")
+        self.assertIn("Mark as done", str(step))
+        url, fields = self._mark_as_done_form(step, assignment)
+        # Submit the form as it was sent: it goes on to the Work list
+        # Queries:
+        # LOGIN_QUERIES
+        # fetch the assignment, with its synset
+        # open assignments of the synset, with their users (the lock)
+        # update the assignment
+        # insert history record
+        with self.assertNumQueries(LOGIN_QUERIES + 4):
+            response = self.client.post(url, fields)
+        self.assertRedirects(
+            response, reverse("editor:work_list"), fetch_redirect_response=False
+        )
+
+    def test_admin_user_isnt_offered_someone_elses_mark_as_done(self):
+        thandi = User.objects.create_user(username="thandi")
+        assignment = self._assign(self.synset_b, thandi)
+        self.user.is_staff = True
+        self.user.save()
+
+        response = self._set_status(self.synset_b, Synset.Status.COMPLETE)
+
+        # Thandi's goal is reached, but it's for Thandi to say the work is done
+        assignment.refresh_from_db()
+        self.assertTrue(assignment.goal_reached())
+        self.assertNotContains(response, "Mark as done")
 
     def test_synset_detail_locked_admin_user_can_edit(self):
         thandi = User.objects.create_user(username="thandi")
@@ -3022,7 +3160,7 @@ class EditorViewTest(TestCase):
             response = self.client.get(self._get_synset_detail_url(self.synset_a))
         self.assertFalse(response.context["readonly"])
         # Without a full name, the username
-        self.assertContains(response, "This synset is assigned to thandi to review.")
+        self.assertContains(response, "Synset assigned to thandi to review")
         self.assertContains(response, "As an admin user, you can still edit it.")
 
 

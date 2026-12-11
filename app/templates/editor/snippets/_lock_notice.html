@@ -1,23 +1,28 @@
 {% load i18n %}
 {% comment %}
-Who has the synset, for everyone but that person. `lock` is the open assignment
-whose turn it is (from `_lock()` in views.py).
+Who has the synset, for someone without an assignment of their own on it. `lock` is the
+open assignment whose turn it is (from `_lock()` in views.py).
+
+It has the same place and shape as the user's own assignment (`_assignment_card.html`),
+but in grey, as it isn't theirs.
 {% endcomment %}
-{% with name=lock.user.get_full_name|default:lock.user.username %}
-  <div class="alert alert-secondary py-2 small">
-    {% if lock.goal == lock.Goal.TO_REVIEW %}
-      {% blocktrans trimmed %}
-        This synset is assigned to {{ name }} to review.
-      {% endblocktrans %}
-    {% else %}
-      {% blocktrans trimmed %}
-        This synset is assigned to {{ name }} to complete.
-      {% endblocktrans %}
-    {% endif %}
-    {% if readonly %}
-      {% trans "You can view it, but not edit it." %}
-    {% else %}
-      {% trans "As an admin user, you can still edit it." %}
-    {% endif %}
+<div class="card border-secondary-subtle">
+  <div class="card-header bg-secondary-subtle">
+    <h2 class="h6 mb-0">
+      {% with name=lock.user.get_full_name|default:lock.user.username %}
+        {% if lock.goal == lock.Goal.TO_REVIEW %}
+          {% blocktrans trimmed %}
+            Synset assigned to {{ name }} to review
+          {% endblocktrans %}
+        {% else %}
+          {% blocktrans trimmed %}
+            Synset assigned to {{ name }} to complete
+          {% endblocktrans %}
+        {% endif %}
+      {% endwith %}
+    </h2>
   </div>
-{% endwith %}
+  <div class="card-body py-2 small">
+    {% include "editor/snippets/_edit_access.html" %}
+  </div>
+</div>

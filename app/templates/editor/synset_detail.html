@@ -7,21 +7,34 @@
 
 {% block content %}
 
-<div class="mb-3">
-  {% include "editor/snippets/_synset_heading.html" %}
-  <div class="d-flex flex-wrap gap-3 align-items-center text-secondary small mb-2">
-    <div><span class="text-body-tertiary">{% trans "POS" %} </span>{{ synset.pos }}</div>
-    <div><span class="text-body-tertiary">{% trans "Wordnet" %} </span>{{ synset.wordnet }}</div>
-    {% if synset.princeton_id %}
-      <div><span class="text-body-tertiary">{% trans "Princeton ID" %} </span><code>{{ synset.princeton_id }}</code></div>
+{% comment %}
+  On the right, who has the synset, if anyone (`lock`): the user's own assignment, or
+  else a notice that someone else has it. On phones, that goes below the status, just
+  before the synset.
+{% endcomment %}
+<div class="row g-3 mb-3">
+  <div class="{% if lock %}col-md-6{% else %}col-12{% endif %}">
+    {% include "editor/snippets/_synset_heading.html" %}
+    <div class="d-flex flex-wrap gap-3 align-items-center text-secondary small mb-2">
+      <div><span class="text-body-tertiary">{% trans "POS" %} </span>{{ synset.pos }}</div>
+      <div><span class="text-body-tertiary">{% trans "Wordnet" %} </span>{{ synset.wordnet }}</div>
+      {% if synset.princeton_id %}
+        <div><span class="text-body-tertiary">{% trans "Princeton ID" %} </span><code>{{ synset.princeton_id }}</code></div>
+      {% endif %}
+    </div>
+    {# Read-only synsets (in the source wordnet, or locked to someone else) get no status control #}
+    {% if not readonly %}
+      {% include "editor/snippets/_status_control.html" %}
     {% endif %}
   </div>
-  {% if lock and lock.user_id != request.user.pk %}
-    {% include "editor/snippets/_lock_notice.html" %}
-  {% endif %}
-  {# Read-only synsets (in the source wordnet, or locked to someone else) get no status control #}
-  {% if not readonly %}
-    {% include "editor/snippets/_status_control.html" %}
+  {% if lock %}
+    <div class="col-md-6">
+      {% if assignment %}
+        {% include "editor/snippets/_assignment_card.html" %}
+      {% else %}
+        {% include "editor/snippets/_lock_notice.html" %}
+      {% endif %}
+    </div>
   {% endif %}
 </div>
 

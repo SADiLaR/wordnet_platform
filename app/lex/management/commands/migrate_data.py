@@ -10,6 +10,7 @@ from pathlib import Path
 
 import edlib
 import pymysql
+from django.core.management import call_command
 from django.core.management.base import BaseCommand
 
 from lex.models import (
@@ -26,6 +27,18 @@ from lex.models import (
 )
 
 BATCH_SIZE = 5_000
+
+# The migration inserts these with bulk_create(), which writes no history records.
+# Language, Wordnet, PartOfSpeech and RelationType aren't listed: they are inserted
+# with create(), which does write them.
+MODELS_WITHOUT_HISTORY = [
+    Synset,
+    Word,
+    Sense,
+    SynsetExample,
+    SenseExample,
+    Relation,
+]
 
 
 class Command(BaseCommand):
@@ -58,6 +71,8 @@ class Command(BaseCommand):
             self.migrate_relation_types_and_relations(conn)
             self.update_relation_display_names()
             self.update_synset_status()
+            # Last, so that the history starts with the data as migrated
+            self.create_initial_history()
 
         except Exception as e:
             self.log_skip(
@@ -70,6 +85,23 @@ class Command(BaseCommand):
         finally:
             conn.close()
             self.close_migration_logging()
+
+    @staticmethod
+    def create_initial_history():
+        """
+        Store a first history record for everything inserted with bulk_create().
+
+        A history record holds the data as it is after a change, so what changed
+        is found by comparing it with the record before it. Without this first
+        record, the first edit of a migrated object has nothing to compare with.
+        """
+        print("Creating initial history records...")
+        for model in MODELS_WITHOUT_HISTORY:
+            label = model._meta.label
+            # verbosity=0 silences populate_history's messages: a line per batch,
+            # without saying how many records it created
+            call_command("populate_history", label, batchsize=BATCH_SIZE, verbosity=0)
+            print(f"  Created {model.history.count()} history records for {label}")
 
     def update_synset_status(self):
         """

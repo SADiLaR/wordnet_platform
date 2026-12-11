@@ -6,6 +6,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Prefetch, Q, prefetch_related_objects
 from django.db.models.functions import Length
 from django.http import HttpResponse, HttpResponseBadRequest, HttpResponseNotAllowed
@@ -196,8 +197,9 @@ def _normalise_word_text(text):
 def _pos_not_allowed_error(synset):
     """The error for creating a word in a synset whose POS new words can't have."""
     return _(
-        "New words can’t be added to a synset with part of speech “%(pos)s”. Ask a project lead to "
-        "correct the synset’s part of speech first."
+        "New words can’t be added to a synset with part of speech “%(pos)s”. "
+        "Change its part of speech in the “danger zone” below if you have permission "
+        "to edit this synset."
     ) % {"pos": synset.pos}
 
 
@@ -662,6 +664,9 @@ def _synset_page_context(request, **kwargs):
     context["lock"] = lock
     if not _can_edit(request.user, lock):
         context["readonly"] = True
+    context["change_pos_form"] = None
+    if not context["readonly"] and not synset.pos.allowed:
+        context["change_pos_form"] = NewSynsetForm()
     return context
 
 
@@ -672,6 +677,32 @@ def synset_detail(request, pk):
         "editor/synset_detail.html",
         context,
     )
+
+
+@require_POST
+def correct_synset_pos(request, pk):
+    with transaction.atomic():
+        synset = get_object_or_404(Synset.objects.select_for_update(), pk=pk)
+        _check_can_edit(request.user, synset)
+        # Reuse allowed-POS validation; the WordNet cannot come from the client.
+        form = NewSynsetForm(
+            {"wordnet": synset.wordnet_id, "pos": request.POST.get("pos")}
+        )
+        if not form.is_valid():
+            return HttpResponseBadRequest()
+        if synset.pos.allowed:
+            messages.warning(
+                request,
+                _(
+                    "The part of speech has already been changed to “%(pos)s” "
+                    "and cannot be edited again."
+                )
+                % {"pos": synset.pos},
+            )
+            return redirect(synset)
+        synset.pos = form.cleaned_data["pos"]
+        _save_updated_synset(synset, ["pos"])
+    return redirect(synset)
 
 
 @require_POST

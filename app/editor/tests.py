@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
 from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth.models import User
@@ -6,9 +8,10 @@ from django.contrib.messages import constants as message_constants
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.base import Message
 from django.core.exceptions import ValidationError
+from django.db import connection, transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
-from django.test import SimpleTestCase, TestCase
+from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase
 from django.test.html import parse_html
 from django.urls import reverse
 from django.utils import timezone
@@ -807,11 +810,16 @@ class EditorViewTest(TestCase):
         # Queries:
         # LOGIN_QUERIES
         # SYNSET_DETAIL_QUERIES
-        with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES):
+        with self.assertNumQueries(LOGIN_QUERIES + SYNSET_DETAIL_QUERIES + 1):
             response = self.client.get(self._get_synset_detail_url(synset))
         # No word search, but the reason. The same text as the views' error.
         self.assertNotContains(response, self._get_search_words_url(synset))
         self.assertContains(response, escape(_pos_not_allowed_error(synset)))
+        self.assertContains(
+            response,
+            "Change its part of speech in the “danger zone” below if you have permission "
+            "to edit this synset.",
+        )
 
     def test_synset_detail_existing_with_princeton(self):
         self.assertEqual(self.synset_f.display_name, "")
@@ -1648,6 +1656,197 @@ class EditorViewTest(TestCase):
         self.assertFalse(response.context.get("warnings"))
         self.synset_b.refresh_from_db()
         self.assertEqual(self.synset_b.status, Synset.Status.COMPLETE)
+
+    def test_pos_correction_eligibility(self):
+        for name in ("unknown", "multiple", "legacy", "noun"):
+            for allowed in (False, True):
+                with self.subTest(pos=name, allowed=allowed):
+                    pos, _ = PartOfSpeech.objects.update_or_create(
+                        name=name, defaults={"allowed": allowed}
+                    )
+                    synset = Synset.objects.create(wordnet=self.wordnet, pos=pos)
+                    url = reverse("editor:correct_synset_pos", args=[synset.pk])
+                    page = self.client.get(synset.get_absolute_url())
+                    self.assertContains(page, f'action="{url}"', count=int(not allowed))
+                    if not allowed:
+                        select = self._element_with_class(page, "form-select")
+                        self.assertEqual(select.name, "select")
+                        self.assertSetEqual(
+                            {
+                                dict(option.attributes)["value"]
+                                for option in self._html_elements(select)
+                                if option.name == "option"
+                            },
+                            {""}
+                            | {
+                                str(pk)
+                                for pk in PartOfSpeech.objects.filter(
+                                    allowed=True
+                                ).values_list("pk", flat=True)
+                            },
+                        )
+                    response = self.client.post(url, {"pos": self.pos_verb.pk})
+                    self.assertRedirects(response, synset.get_absolute_url())
+                    synset.refresh_from_db()
+                    self.assertEqual(
+                        synset.pos_id, pos.pk if allowed else self.pos_verb.pk
+                    )
+                    self.assertEqual(synset.history.count(), 1 if allowed else 2)
+
+    def test_pos_correction_preserves_data(self):
+        for name in ("unknown", "multiple"):
+            with self.subTest(pos=name):
+                synset = self.synset_b
+                synset.pos = PartOfSpeech.objects.create(name=name, allowed=False)
+                synset.status = Synset.Status.REVIEWED
+                synset.copied_from = self.synset_d
+                synset.save()
+                SynsetExample.objects.create(synset=synset, text="An example")
+                before = Synset.objects.values().get(pk=synset.pk)
+                related_before = {
+                    model: list(model.objects.order_by("pk").values())
+                    for model in (Word, Sense, SenseExample, SynsetExample, Relation)
+                }
+                history_count = synset.history.count()
+                response = self.client.post(
+                    reverse("editor:correct_synset_pos", args=[synset.pk]),
+                    {"pos": self.pos_verb.pk},
+                )
+                self.assertRedirects(response, synset.get_absolute_url())
+                before.update(pos_id=self.pos_verb.pk, status=Synset.Status.DRAFT)
+                self.assertEqual(Synset.objects.values().get(pk=synset.pk), before)
+                for model, rows in related_before.items():
+                    self.assertEqual(list(model.objects.order_by("pk").values()), rows)
+                self.assertEqual(synset.history.latest().pos_id, self.pos_verb.pk)
+                self.assertEqual(synset.history.latest().history_user, self.user)
+                self.assertEqual(synset.history.count(), history_count + 1)
+
+    def test_pos_correction_cannot_be_repeated(self):
+        synset = self._synset_with_pos_not_allowed()
+        url = reverse("editor:correct_synset_pos", args=[synset.pk])
+        self.client.post(url, {"pos": self.pos_verb.pk})
+        before = Synset.objects.values().get(pk=synset.pk)
+        history_before = list(synset.history.values())
+        response = self.client.post(url, {"pos": self.pos_noun.pk}, follow=True)
+        self.assertRedirects(response, synset.get_absolute_url())
+        self.assertEqual(
+            list(get_messages(response.wsgi_request)),
+            [
+                Message(
+                    message_constants.WARNING,
+                    "The part of speech has already been changed to “verb” "
+                    "and cannot be edited again.",
+                )
+            ],
+        )
+        self.assertNotContains(response, f'action="{url}"')
+        self.assertEqual(Synset.objects.values().get(pk=synset.pk), before)
+        self.assertEqual(list(synset.history.values()), history_before)
+        # Invalid data must still fail, even after a correction.
+        self.assertEqual(self.client.post(url, {}).status_code, 400)
+        self.assertEqual(Synset.objects.values().get(pk=synset.pk), before)
+        self.assertEqual(list(synset.history.values()), history_before)
+
+    def test_pos_correction_validates_allowed_replacements(self):
+        synset = self._synset_with_pos_not_allowed()
+        before = Synset.objects.values().get(pk=synset.pk)
+        history_before = list(synset.history.values())
+        url = reverse("editor:correct_synset_pos", args=[synset.pk])
+        for data in ({}, {"pos": "invalid"}, {"pos": 999999}, {"pos": synset.pos_id}):
+            with self.subTest(data=data):
+                self.assertEqual(self.client.post(url, data).status_code, 400)
+                self.assertEqual(Synset.objects.values().get(pk=synset.pk), before)
+                self.assertEqual(list(synset.history.values()), history_before)
+
+    def test_pos_correction_accepts_allowed_replacements_regardless_of_name(self):
+        for name in ("unknown", "multiple"):
+            with self.subTest(replacement=name):
+                target = PartOfSpeech.objects.create(name=name, allowed=True)
+                legacy = PartOfSpeech.objects.create(name="legacy", allowed=False)
+                synset = Synset.objects.create(wordnet=self.wordnet, pos=legacy)
+                response = self.client.post(
+                    reverse("editor:correct_synset_pos", args=[synset.pk]),
+                    {"pos": target.pk},
+                )
+                self.assertRedirects(response, synset.get_absolute_url())
+                synset.refresh_from_db()
+                self.assertEqual(synset.pos_id, target.pk)
+                self.assertEqual(synset.status, Synset.Status.DRAFT)
+                self.assertEqual(synset.history.latest().pos_id, target.pk)
+
+    def test_pos_correction_permissions_and_source(self):
+        synset = self._synset_with_pos_not_allowed()
+        disallowed = synset.pos
+        url = reverse("editor:correct_synset_pos", args=[synset.pk])
+        anonymous = Client().post(url, {"pos": self.pos_verb.pk})
+        self.assertEqual(anonymous.status_code, 302)
+        self.assertEqual(urlsplit(anonymous.url).path, reverse("login"))
+        protected = Client(enforce_csrf_checks=True)
+        protected.force_login(self.user)
+        self.assertEqual(
+            protected.post(url, {"pos": self.pos_verb.pk}).status_code, 403
+        )
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(
+            self.client.post(
+                reverse("editor:correct_synset_pos", args=[0]),
+                {"pos": self.pos_verb.pk},
+            ).status_code,
+            404,
+        )
+        other = User.objects.create_user(username="pos-holder")
+        self._assign(synset, other)
+        self.assertNotContains(
+            self.client.get(synset.get_absolute_url()), f'action="{url}"'
+        )
+        self.assertEqual(
+            self.client.post(url, {"pos": self.pos_verb.pk}).status_code, 403
+        )
+        synset.refresh_from_db()
+        self.assertEqual(synset.pos.name, "unknown")
+        self.assertEqual(synset.history.count(), 1)
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
+        self.assertEqual(
+            self.client.post(url, {"pos": self.pos_verb.pk}).status_code, 302
+        )
+        # An allowed POS must not turn a permission failure into a stale-form warning.
+        self.user.is_staff = False
+        self.user.save(update_fields=["is_staff"])
+        self.assertEqual(
+            self.client.post(url, {"pos": self.pos_noun.pk}).status_code, 403
+        )
+        self.assertEqual(synset.history.count(), 2)
+        source = Synset.objects.create(wordnet=self.wordnet_2, pos=self.pos_noun)
+        with self.settings(SOURCE_WORDNET_ID=self.wordnet_2.pk):
+            source_url = reverse("editor:correct_synset_pos", args=[source.pk])
+            self.assertNotContains(
+                self.client.get(source.get_absolute_url()), f'action="{source_url}"'
+            )
+            for pos in (self.pos_noun, disallowed):
+                source.pos = pos
+                source.save(update_fields=["pos"])
+                before = Synset.objects.values().get(pk=source.pk)
+                history_before = list(source.history.values())
+                self.assertEqual(
+                    self.client.post(
+                        source_url,
+                        {"pos": self.pos_verb.pk, "wordnet": self.wordnet.pk},
+                    ).status_code,
+                    400,
+                )
+                self.assertEqual(Synset.objects.values().get(pk=source.pk), before)
+                self.assertEqual(list(source.history.values()), history_before)
+
+    def test_pos_correction_form_on_invalid_definition(self):
+        synset = self._synset_with_pos_not_allowed()
+        response = self.client.post(
+            self._get_synset_definition_url(synset), {"definition": ""}
+        )
+        self.assertTrue(response.context["definition_form"].errors)
+        url = reverse("editor:correct_synset_pos", args=[synset.pk])
+        self.assertContains(response, f'action="{url}"')
+        self.assertEqual(synset.history.count(), 1)
 
     def test_definition_post(self):
         new_def = "a complete new definition"
@@ -3768,3 +3967,61 @@ class LockedSynsetViewsTest(TestCase):
         )
         self.synset.refresh_from_db()
         self.assertEqual(self.synset.definition, "Changed")
+
+
+class PosCorrectionConcurrencyTest(TransactionTestCase):
+    def test_waiting_correction_cannot_overwrite_resolved_pos(self):
+        user = User.objects.create_user(username="pos-editor")
+        language = Language.objects.create(iso_code="afr", name="Afrikaans")
+        wordnet = Wordnet.objects.create(name="Working", language=language)
+        unknown = PartOfSpeech.objects.create(name="unknown", allowed=False)
+        noun = PartOfSpeech.objects.create(name="noun")
+        verb = PartOfSpeech.objects.create(name="verb")
+        synset = Synset.objects.create(wordnet=wordnet, pos=unknown)
+        self.client.force_login(user)
+        other = Client()
+        other.force_login(user)
+        url = reverse("editor:correct_synset_pos", args=[synset.pk])
+        started = Event()
+
+        def signal_read(execute, sql, params, many, context):
+            if sql.startswith("SELECT") and 'FROM "lex_synset"' in sql:
+                started.set()
+            return execute(sql, params, many, context)
+
+        def correct():
+            try:
+                with connection.execute_wrapper(signal_read):
+                    return other.post(url, {"pos": verb.pk})
+            finally:
+                connection.close()
+
+        with (
+            self.settings(SOURCE_WORDNET_ID=0),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            with transaction.atomic():
+                Synset.objects.select_for_update().get(pk=synset.pk)
+                pending = pool.submit(correct)
+                self.assertTrue(started.wait(timeout=5))
+                with self.assertRaises(TimeoutError):
+                    pending.result(timeout=0.1)
+                self.assertEqual(
+                    self.client.post(url, {"pos": noun.pk}).status_code,
+                    302,
+                )
+            response = pending.result(timeout=10)
+            self.assertRedirects(response, synset.get_absolute_url())
+            self.assertEqual(
+                list(get_messages(response.wsgi_request)),
+                [
+                    Message(
+                        message_constants.WARNING,
+                        "The part of speech has already been changed to “noun” "
+                        "and cannot be edited again.",
+                    )
+                ],
+            )
+        synset.refresh_from_db()
+        self.assertEqual(synset.pos_id, noun.pk)
+        self.assertEqual(synset.history.count(), 2)

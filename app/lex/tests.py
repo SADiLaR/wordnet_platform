@@ -190,6 +190,17 @@ class SynsetTestCase(TestCase):
         self.synset.save()
         self.assertEqual(self.synset.history.latest().change_details, test_change_msg)
 
+    def test_display_name_update_cannot_overwrite_saved_pos(self):
+        stale = Synset.objects.get(pk=self.synset.pk)
+        verb = PartOfSpeech.objects.create(name="verb")
+        self.synset.pos = verb
+        self.synset.save(update_fields=["pos"])
+        history_count = self.synset.history.count()
+        stale.update_display_name()
+        self.synset.refresh_from_db()
+        self.assertEqual(self.synset.pos_id, verb.pk)
+        self.assertEqual(self.synset.history.count(), history_count)
+
     def test_synset_definition_display(self):
         self.synset.definition = "test;test two;  test three"
         self.assertEqual(self.synset.definition_display(), "test; test two; test three")

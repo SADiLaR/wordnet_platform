@@ -31,6 +31,9 @@
 
   /* Fits "Complete synset", with some extra room */
   --next-step-action-width: 9rem;
+
+  /* Fits a small button, with the header's padding */
+  --assignment-header-height: 2.5rem;
 }
 
 /* ── Code ── */
@@ -346,4 +349,21 @@ code {
 
 .assignment-instructions-text {
   white-space: pre-line;
+}
+
+/* As high for text as for a button, so that the page doesn't move when Mark as done
+   replaces the "To finish…" text. A minimum, as narrow cards need two lines. */
+.assignment-header {
+  min-height: var(--assignment-header-height);
+}
+
+/* An outline button is see-through, so without this it takes on the header's tint. Sets
+   Bootstrap's variable, as the bg-white utility would also override the hover colour. */
+.assignment-step .btn {
+  --bs-btn-bg: var(--bs-body-bg);
+}
+
+/* As large as the page's other status badges, not shrunk along with the small text */
+.assignment-step .badge {
+  --bs-badge-font-size: 0.75rem;
 }

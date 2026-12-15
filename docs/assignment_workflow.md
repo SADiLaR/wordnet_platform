@@ -137,10 +137,11 @@ On the To do tab, each row also shows the next step:
 
 **Complete synset** or **Review synset** on the work list opens the synset to work on.
 
-_(In progress)_ The synset page is to show the assignment at the top right: the goal, the due date, the instructions, and which status the synset still needs.
-Once it has that status, **Mark as done** appears there too, and leads back to the work list.
+The synset page shows the assignment at the top right: the goal, the due date and the instructions.
+Until the synset has the status that the goal needs, it says which status that is.
+Once it has, **Mark as done** appears there instead, and leads back to the work list.
+A reviewer whose review is still waiting sees their assignment there too, with who still has the synset to complete.
 Someone else who opens the synset sees, in the same place, who has it and whether they can still edit it.
-Until then, the instructions are only on the work list (behind the row’s arrow), and **Mark as done** is only there too.
 
 Every edit is saved when it is made, and sets the synset’s status back to draft.
 The status is therefore best set last, when all the edits are done.
@@ -153,7 +154,7 @@ Setting the status says what state the synset is in.
 **Mark as done** says that the person has finished with it.
 They are separate steps, so changing the status, or editing the synset again, never moves anything into or out of a work list.
 
-- **Mark as done** is on the work list.
+- **Mark as done** is on the work list and on the synset page.
   It appears only when the synset has exactly the status that the goal needs: complete for “to complete”, reviewed for “to review”.
   If a completer sets the status to reviewed, the button doesn’t appear until they set it to complete instead.
 - It moves the assignment to the Done tab and ends that person’s turn.
